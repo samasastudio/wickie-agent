@@ -332,17 +332,24 @@ install_hermes_and_wickie_profile() {
     return 0
   fi
 
-  if ! command -v hermes >/dev/null 2>&1; then
+  if [[ ! -x "/var/lib/wickie/.local/bin/hermes" ]] && ! command -v hermes >/dev/null 2>&1; then
     sudo -u "${WICKIE_USER}" env HERMES_HOME="${HERMES_HOME}" bash -lc "${HERMES_INSTALL_CMD}"
+  fi
+
+  if [[ -x "/var/lib/wickie/.local/bin/hermes" ]]; then
+    sudo ln -sf /var/lib/wickie/.local/bin/hermes /usr/local/bin/hermes
   fi
 
   sudo python3 -m pip install --break-system-packages --no-deps --editable "${REPO_ROOT}"
   sudo install -m 0755 "${REPO_ROOT}/scripts/wickie-trigger.sh" /usr/local/bin/wickie-trigger.sh
 
   sudo install -d -o "${WICKIE_USER}" -g "${WICKIE_USER}" -m 0750 \
+    "${HERMES_HOME}/profiles" \
     "${profile_dst}" \
     "${profile_dst}/memories" \
+    "${profile_dst}/checkpoints" \
     "${profile_dst}/checkpoints/store" \
+    "${profile_dst}/plugins" \
     "${plugin_dst}" \
     "${skills_dst}"
 
@@ -384,6 +391,7 @@ for entry in manifest.get("vendor", []):
 PY
 )
   rm -rf "${vendor_tmp}"
+  sudo chown -R "${WICKIE_USER}:${WICKIE_USER}" "${HERMES_HOME}/profiles"
 }
 
 configure_herdr_integration() {
@@ -394,11 +402,17 @@ configure_herdr_integration() {
     return 0
   fi
 
-  if ! command -v herdr >/dev/null 2>&1; then
+  if [[ ! -x "/var/lib/wickie/.local/bin/herdr" ]] && ! command -v herdr >/dev/null 2>&1; then
     sudo -u "${WICKIE_USER}" bash -lc "${HERDR_INSTALL_CMD}"
   fi
 
-  sudo -u "${WICKIE_USER}" env HERMES_HOME="${HERMES_HOME}" \
+  if [[ -x "/var/lib/wickie/.local/bin/herdr" ]]; then
+    sudo ln -sf /var/lib/wickie/.local/bin/herdr /usr/local/bin/herdr
+  fi
+
+  sudo -u "${WICKIE_USER}" env \
+    PATH="/var/lib/wickie/.local/bin:/usr/local/bin:${PATH}" \
+    HERMES_HOME="${HERMES_HOME}" \
     FRESNEL_VAULT_PATH="${FRESNEL_VAULT_PATH}" \
     herdr integration install hermes
 }
@@ -406,7 +420,7 @@ configure_herdr_integration() {
 write_runtime_env_file() {
   echo "==> Writing /etc/wickie/wickie.env (keyless ADC, optional EXA_API_KEY)"
   if [[ "${DRY_RUN}" == "true" ]]; then
-    echo "[dry-run] write /etc/wickie/wickie.env (GCP_PROJECT_ID, FRESNEL_VAULT_PATH, HERMES_HOME, optional EXA_API_KEY)"
+    echo "[dry-run] write /etc/wickie/wickie.env (GCP_PROJECT_ID, VERTEX_PROJECT_ID, VERTEX_REGION, FRESNEL_VAULT_PATH, HERMES_HOME, optional EXA_API_KEY)"
     return 0
   fi
 
@@ -414,6 +428,8 @@ write_runtime_env_file() {
   tmp_env="$(mktemp)"
   {
     printf 'GCP_PROJECT_ID=%s\n' "${GCP_PROJECT_ID}"
+    printf 'VERTEX_PROJECT_ID=%s\n' "${GCP_PROJECT_ID}"
+    printf 'VERTEX_REGION=%s\n' "global"
     printf 'FRESNEL_VAULT_PATH=%s\n' "${FRESNEL_VAULT_PATH}"
     printf 'HERMES_HOME=%s\n' "${HERMES_HOME}"
     printf 'WICKIE_REPO_ROOT=%s\n' "${REPO_ROOT}"

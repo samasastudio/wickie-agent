@@ -120,9 +120,14 @@ PY
 MODEL="$(read_route_field "${ROUTE_KEY}" "model")"
 SKILL="$(read_route_field "${ROUTE_KEY}" "skill")"
 
+export PATH="/var/lib/wickie/.local/bin:/usr/local/bin:${PATH}"
 export HERMES_HOME
 export FRESNEL_VAULT_PATH="${VAULT_PATH}"
 export FRESNEL_SETTLE_SECONDS="${SETTLE_SECONDS}"
+if [[ -n "${GCP_PROJECT_ID:-}" && -z "${VERTEX_PROJECT_ID:-}" ]]; then
+  export VERTEX_PROJECT_ID="${GCP_PROJECT_ID}"
+fi
+export VERTEX_REGION="${VERTEX_REGION:-global}"
 
 if [[ "${DRY_RUN}" == "true" ]]; then
   echo "[dry-run] workflow=${ACTION} route=${ROUTE_KEY} profile=${HERMES_PROFILE} model=${MODEL} skill=${SKILL}"
@@ -130,7 +135,7 @@ if [[ "${DRY_RUN}" == "true" ]]; then
   if [[ "${ACTION}" == "lint" ]]; then
     echo "[dry-run] PYTHONPATH=${REPO_ROOT}/src python3 -m wickie_agent.lint ${VAULT_PATH} --format json"
   fi
-  echo "[dry-run] hermes run --profile ${HERMES_PROFILE} --model ${MODEL} --skill ${SKILL} --prompt \"${PROMPT}\""
+  echo "[dry-run] hermes -p ${HERMES_PROFILE} chat -q \"${PROMPT}\" --oneshot --model ${MODEL} --skills ${SKILL} --provider vertex --checkpoints"
   exit 0
 fi
 
@@ -154,10 +159,12 @@ if ! command -v hermes >/dev/null 2>&1; then
   exit 1
 fi
 
-hermes run \
-  --profile "${HERMES_PROFILE}" \
+hermes -p "${HERMES_PROFILE}" chat \
+  -q "${PROMPT}" \
+  --oneshot \
   --model "${MODEL}" \
-  --skill "${SKILL}" \
-  --prompt "${PROMPT}"
+  --skills "${SKILL}" \
+  --provider vertex \
+  --checkpoints
 
 exit "${LINT_CLI_STATUS}"

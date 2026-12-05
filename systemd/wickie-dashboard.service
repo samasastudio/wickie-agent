@@ -7,11 +7,12 @@ Wants=network-online.target
 Type=simple
 User=wickie
 Group=wickie
+Environment=PATH=/var/lib/wickie/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HERMES_HOME=/var/lib/wickie/.hermes
 Environment=FRESNEL_VAULT_PATH=/var/lib/fresnel/fresnel-wiki
 EnvironmentFile=-/etc/wickie/wickie.env
 WorkingDirectory=/var/lib/wickie
-ExecStart=/usr/bin/env hermes dashboard --profile wickie --host 127.0.0.1 --port 9119
+ExecStart=/usr/bin/env hermes -p wickie dashboard --host 127.0.0.1 --port 9119 --no-open
 Restart=on-failure
 RestartSec=10
 NoNewPrivileges=true

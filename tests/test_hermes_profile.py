@@ -106,13 +106,15 @@ class TestHermesProfileConfig(unittest.TestCase):
             GUARDRAIL_MANIFEST_PATH.read_text(encoding="utf-8")
         )
         plugins = config["plugins"]
-        self.assertIsInstance(plugins, list)
-        registered = next(
-            (plugin for plugin in plugins if plugin.get("name") == guardrail_manifest["name"]),
-            None,
+        self.assertIsInstance(plugins, dict)
+        self.assertIn(guardrail_manifest["name"], plugins.get("enabled", []))
+        entries = plugins.get("entries", {})
+        self.assertIn(
+            guardrail_manifest["name"],
+            entries,
+            "wickie-guardrail must be registered in plugins.entries",
         )
-        self.assertIsNotNone(registered, "wickie-guardrail must be registered in plugins")
-        self.assertTrue(registered["enabled"])
+        registered = entries[guardrail_manifest["name"]]
         self.assertEqual(registered["manifest"], "src/wickie_agent/guardrail/plugin.yaml")
         self.assertEqual(registered["entrypoint"], guardrail_manifest["entrypoint"])
         self.assertEqual(registered["hooks"], guardrail_manifest["hooks"])

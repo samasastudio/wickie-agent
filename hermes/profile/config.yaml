@@ -61,12 +61,15 @@ skills:
     - defuddle
 
 plugins:
-  - name: wickie-guardrail
-    enabled: true
-    manifest: src/wickie_agent/guardrail/plugin.yaml
-    entrypoint: wickie_agent.guardrail.plugin:register
-    hooks:
-      - pre_tool_call
+  enabled:
+    - wickie-guardrail
+  disabled: []
+  entries:
+    wickie-guardrail:
+      manifest: src/wickie_agent/guardrail/plugin.yaml
+      entrypoint: wickie_agent.guardrail.plugin:register
+      hooks:
+        - pre_tool_call
 
 dashboard:
   enabled: true

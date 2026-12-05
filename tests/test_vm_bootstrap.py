@@ -264,6 +264,8 @@ class TestSystemdUnitsAndTimers(unittest.TestCase):
         )
 
         exec_start = " ".join(service.get("ExecStart", []))
+        self.assertIn("hermes -p wickie dashboard", exec_start)
+        self.assertIn("--no-open", exec_start)
         self.assertIn("127.0.0.1", exec_start)
         self.assertIn("9119", exec_start)
         self.assertNotIn("0.0.0.0", raw)
