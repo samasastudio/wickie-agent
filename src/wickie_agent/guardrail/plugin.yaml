@@ -1,0 +1,8 @@
+name: wickie-guardrail
+version: "0.1.0"
+description: >-
+  Default-read-only Fresnel vault guardrail enforcing Wikispace autonomy,
+  non-destructive Inbox-to-Sources Enrichment, and Protected Artifact isolation.
+entrypoint: wickie_agent.guardrail.plugin:register
+hooks:
+  - pre_tool_call
