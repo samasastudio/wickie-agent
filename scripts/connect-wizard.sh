@@ -204,8 +204,10 @@ TOTAL_STAGES=3
 
 local dashboard_port="${DASHBOARD_PORT:-9119}"
 local vault_path="${FRESNEL_VAULT_PATH:-/var/lib/fresnel/fresnel-wiki}"
-local transport_default="tailscale"
+local tunnel_log="${TMPDIR:-/tmp}/wickie-dashboard-tunnel.log"
+local transport_default="iap"
 local tailscale_visible="false"
+local tailscale_host=""
 local chosen_method="3"
 local chosen_workflow="enrich"
 
@@ -222,27 +224,49 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
 PYEOF
 }
 
+# Helper: check if a host resolves via system DNS or is a literal IP.
+can_resolve_host() {
+  python3 - "$1" <<'PYEOF'
+import socket
+import sys
+
+try:
+    socket.getaddrinfo(sys.argv[1], 22)
+    sys.exit(0)
+except OSError:
+    sys.exit(1)
+PYEOF
+}
+
+# Helper: wrap a command so the VM wickie environment and PATH are loaded.
+wrap_wickie_cmd() {
+  local inner_cmd="$1"
+  printf 'export PATH="/var/lib/wickie/.local/bin:/usr/local/bin:$PATH"; [ -r /etc/wickie/wickie.env ] && set -a && . /etc/wickie/wickie.env && set +a; %s' "$inner_cmd"
+}
+
 # Helper: run a non-interactive command on the VM over the chosen transport.
 run_remote_ssh() {
-  local remote_cmd="$1"
+  local wrapped_cmd
+  wrapped_cmd="$(wrap_wickie_cmd "$1")"
   if [[ "$CONNECT_TRANSPORT" == "tailscale" ]]; then
-    ssh -o ConnectTimeout=10 "${VM_SSH_USER}@${VM_NAME}" "$remote_cmd"
+    ssh -o ConnectTimeout=10 "${VM_SSH_USER}@${tailscale_host}" "$wrapped_cmd"
   else
-    gcloud compute ssh "$VM_NAME"       --zone="$GCP_ZONE"       --project="$GCP_PROJECT_ID"       --tunnel-through-iap       --command="sudo -u ${VM_SSH_USER} bash -lc $(printf '%q' "$remote_cmd")"
+    gcloud compute ssh "$VM_NAME"       --zone="$GCP_ZONE"       --project="$GCP_PROJECT_ID"       --tunnel-through-iap       --command="sudo -u ${VM_SSH_USER} bash -lc $(printf '%q' "$wrapped_cmd")"
   fi
 }
 
 # Helper: open an interactive PTY command on the VM over the chosen transport.
 run_interactive_ssh() {
-  local remote_cmd="$1"
+  local wrapped_cmd
+  wrapped_cmd="$(wrap_wickie_cmd "$1")"
   if [[ "$CONNECT_TRANSPORT" == "tailscale" ]]; then
-    ssh -t "${VM_SSH_USER}@${VM_NAME}" "$remote_cmd"
+    ssh -t "${VM_SSH_USER}@${tailscale_host}" "$wrapped_cmd"
   else
-    gcloud compute ssh "$VM_NAME"       --zone="$GCP_ZONE"       --project="$GCP_PROJECT_ID"       --tunnel-through-iap       -- -t "sudo -u ${VM_SSH_USER} bash -lc $(printf '%q' "$remote_cmd")"
+    gcloud compute ssh "$VM_NAME"       --zone="$GCP_ZONE"       --project="$GCP_PROJECT_ID"       --tunnel-through-iap       -- -t "sudo -u ${VM_SSH_USER} bash -lc $(printf '%q' "$wrapped_cmd")"
   fi
 }
 
-# Helper: ensure background SSH tunnel to 127.0.0.1:9119 and open browser.
+# Helper: ensure background SSH tunnel to 127.0.0.1:9119 and verify it is listening.
 start_dashboard_tunnel() {
   if is_dashboard_tunnel_up; then
     say "Dashboard tunnel is already listening on http://127.0.0.1:${dashboard_port}."
@@ -255,21 +279,39 @@ start_dashboard_tunnel() {
     return 0
   fi
 
+  : > "$tunnel_log"
   if [[ "$CONNECT_TRANSPORT" == "tailscale" ]]; then
-    ssh -fN -o ExitOnForwardFailure=yes -o ConnectTimeout=10       -L "${dashboard_port}:127.0.0.1:9119"       "${VM_SSH_USER}@${VM_NAME}"
+    ssh -fN -o ExitOnForwardFailure=yes -o ConnectTimeout=10       -L "${dashboard_port}:127.0.0.1:9119"       "${VM_SSH_USER}@${tailscale_host}" 2>"$tunnel_log" || true
   else
-    gcloud compute ssh "$VM_NAME"       --zone="$GCP_ZONE"       --project="$GCP_PROJECT_ID"       --tunnel-through-iap       -- -fN -o ExitOnForwardFailure=yes -L "${dashboard_port}:127.0.0.1:9119"
+    nohup gcloud compute ssh "$VM_NAME"       --zone="$GCP_ZONE"       --project="$GCP_PROJECT_ID"       --tunnel-through-iap       -- -N -o ExitOnForwardFailure=yes -L "${dashboard_port}:127.0.0.1:9119"       >"$tunnel_log" 2>&1 </dev/null &
+    local tunnel_pid=$!
+    note "Started IAP tunnel in background (pid=${tunnel_pid}, log=${tunnel_log}). Waiting for port ${dashboard_port}..."
   fi
 
-  say "Tunnel active on http://127.0.0.1:${dashboard_port}."
-  open_url "http://127.0.0.1:${dashboard_port}"
+  local waited=0
+  while (( waited < 15 )); do
+    if is_dashboard_tunnel_up; then
+      say "Tunnel active on http://127.0.0.1:${dashboard_port}."
+      open_url "http://127.0.0.1:${dashboard_port}"
+      return 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+
+  warn "Tunnel did not open on 127.0.0.1:${dashboard_port} within 15s."
+  if [[ -s "$tunnel_log" ]]; then
+    note "Recent tunnel log (${tunnel_log}):"
+    tail -n 10 "$tunnel_log" | while IFS= read -r line; do note "  $line"; done
+  fi
+  SKIPPED+=("Hermes Web Dashboard tunnel on 127.0.0.1:${dashboard_port} (check ${tunnel_log})")
 }
 
 # Helper: attach to Herdr + Wickie interactive TUI.
 launch_herdr() {
   if [[ "$CONNECT_TRANSPORT" == "tailscale" ]] && command -v herdr >/dev/null 2>&1; then
-    say "Attaching to Herdr on ${VM_SSH_USER}@${VM_NAME} (inside a pane, run: hermes -p wickie)..."
-    herdr --remote "${VM_SSH_USER}@${VM_NAME}" || warn "Herdr session exited non-zero."
+    say "Attaching to Herdr on ${VM_SSH_USER}@${tailscale_host} (inside a pane, run: hermes -p wickie)..."
+    herdr --remote "${VM_SSH_USER}@${tailscale_host}" || warn "Herdr session exited non-zero."
   else
     if [[ "$CONNECT_TRANSPORT" == "tailscale" ]]; then
       note "Local herdr CLI not found on PATH; opening interactive hermes -p wickie over SSH."
@@ -350,13 +392,15 @@ if command -v tailscale >/dev/null 2>&1 && tailscale status 2>/dev/null | grep -
   say "Tailscale sees ${VM_NAME} on your tailnet."
 else
   transport_default="iap"
-  warn "Tailscale does not currently report ${VM_NAME}; you can still pick Tailscale or use IAP SSH."
+  warn "Tailscale is not running in this shell; recommending option 2 (iap)."
 fi
 
-step "1) tailscale  (Fast, zero public ports, supports herdr --remote)"
-step "2) iap        (GCP Identity-Aware Proxy fallback via gcloud)"
-ask CONNECT_TRANSPORT "Transport [1=tailscale, 2=iap, default=${transport_default}]:"
-case "${CONNECT_TRANSPORT:-$transport_default}" in
+step "1) tailscale  (Fast, zero public ports, supports herdr --remote when local Tailscale is running)"
+step "2) iap        (GCP Identity-Aware Proxy via gcloud; works without local Tailscale)"
+local transport_input=""
+printf '  %sTransport [1=tailscale, 2=iap, Enter=%s]:%s ' "$BOLD" "$transport_default" "$RESET"
+read -r transport_input || true
+case "${transport_input:-$transport_default}" in
   1|tailscale|Tailscale)
     CONNECT_TRANSPORT="tailscale"
     ;;
@@ -364,10 +408,25 @@ case "${CONNECT_TRANSPORT:-$transport_default}" in
     CONNECT_TRANSPORT="iap"
     ;;
   *)
-    warn "Unrecognized transport '${CONNECT_TRANSPORT}'; defaulting to ${transport_default}."
+    warn "Unrecognized transport '${transport_input}'; defaulting to ${transport_default}."
     CONNECT_TRANSPORT="$transport_default"
     ;;
 esac
+
+if [[ "$CONNECT_TRANSPORT" == "tailscale" ]]; then
+  ask TAILSCALE_HOST "Tailscale hostname or 100.x.y.z IP [${VM_NAME}]:"
+  TAILSCALE_HOST="${TAILSCALE_HOST:-$VM_NAME}"
+  tailscale_host="$TAILSCALE_HOST"
+  write_env TAILSCALE_HOST "$TAILSCALE_HOST"
+
+  if ! can_resolve_host "$tailscale_host"; then
+    warn "Cannot resolve '${tailscale_host}' from this shell (local Tailscale or MagicDNS is unavailable)."
+    if confirm "Switch to GCP IAP SSH (option 2) instead?"; then
+      CONNECT_TRANSPORT="iap"
+    fi
+  fi
+fi
+
 write_env CONNECT_TRANSPORT "$CONNECT_TRANSPORT"
 note "Selected transport: ${CONNECT_TRANSPORT} (tailscale_visible=${tailscale_visible})"
 
@@ -411,7 +470,11 @@ fi
 
 # ── Stage 3: Launch connection ────────────────────────────────────────────
 stage "Launch connection"
-say "Target: ${VM_SSH_USER}@${VM_NAME} via ${CONNECT_TRANSPORT} (option ${chosen_method})."
+if [[ "$CONNECT_TRANSPORT" == "tailscale" ]]; then
+  say "Target: ${VM_SSH_USER}@${tailscale_host} via tailscale (option ${chosen_method})."
+else
+  say "Target: ${VM_NAME} (${GCP_ZONE}, ${GCP_PROJECT_ID}) via iap (option ${chosen_method})."
+fi
 
 case "$chosen_method" in
   1)

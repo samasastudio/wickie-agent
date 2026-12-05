@@ -93,9 +93,12 @@ class TestConnectWizard(unittest.TestCase):
 
         required_snippets = (
             "tailscale",
+            "TAILSCALE_HOST",
+            "can_resolve_host",
             "gcloud compute ssh",
             "--tunnel-through-iap",
             "127.0.0.1:9119",
+            "is_dashboard_tunnel_up",
             "herdr --remote",
             "hermes -p wickie",
             "ovis status",
