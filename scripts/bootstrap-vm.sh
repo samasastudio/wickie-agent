@@ -120,7 +120,7 @@ assert_single_sync_client() {
   # same machine as Obsidian Desktop Sync.
   if command -v obsidian >/dev/null 2>&1 \
     || [[ -d "/Applications/Obsidian.app" ]] \
-    || pgrep -f "[Oo]bsidian" >/dev/null 2>&1; then
+    || pgrep -x "[Oo]bsidian" >/dev/null 2>&1; then
     echo "Error: Obsidian Desktop detected on this machine. Enforcing single-client-per-device rule; refusing to configure obsidian-headless alongside Obsidian Desktop Sync." >&2
     exit 1
   fi
