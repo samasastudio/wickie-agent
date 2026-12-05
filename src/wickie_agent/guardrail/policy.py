@@ -7,14 +7,32 @@ from pathlib import Path
 import re
 import shlex
 import time
-from typing import Any
+from typing import Any, Literal
 
-import yaml
+from wickie_agent.vault_contract import (
+    CHANGELOG_FILE,
+    DAILY_DIR,
+    DEFAULT_SETTLE_SECONDS,
+    ENRICHMENT_FRONTMATTER_KEYS,
+    INBOX_DIR,
+    PRIVATE_ZONE_DIR,
+    SOURCES_DIR,
+    TAG_REGISTRY_FILE,
+    TODO_FILE,
+    VAULT_PATH_ENV_VAR,
+    WIKISPACE_DIR,
+    extract_original_prose,
+    parse_registered_tags,
+    split_frontmatter,
+)
+
+
+PolicyAction = Literal["approve", "block"]
 
 
 @dataclass(frozen=True)
 class PolicyDecision:
-    action: str
+    action: PolicyAction
     message: str = ""
 
     def to_hook_result(self) -> dict[str, str]:
@@ -43,9 +61,21 @@ READ_ONLY_TOOLS = frozenset(
         "find_files",
         "stat",
         "web_search",
+        "web_extract",
         "web_fetch",
         "fetch_url",
+        "skill_view",
+        "skills_list",
         "defuddle",
+    }
+)
+NON_VAULT_BUILTIN_TOOLS = frozenset(
+    {
+        "memory",
+        "memory_read",
+        "memory_update",
+        "memory_search",
+        "session_search",
     }
 )
 WRITE_TOOLS = frozenset({"write_file", "create_file", "append_file"})
@@ -53,7 +83,6 @@ PATCH_TOOLS = frozenset({"patch", "edit_file", "patch_file", "apply_patch"})
 MOVE_TOOLS = frozenset({"move_file", "rename_file"})
 DELETE_TOOLS = frozenset({"delete_file", "remove_file", "unlink", "rm"})
 SHELL_TOOLS = frozenset({"terminal", "bash", "shell", "run_command", "exec"})
-ENRICHMENT_FRONTMATTER_KEYS = frozenset({"tags", "source", "url", "enrichedAt"})
 
 SAFE_READ_ONLY_SHELL_COMMANDS = frozenset(
     {
@@ -70,27 +99,55 @@ SAFE_READ_ONLY_SHELL_COMMANDS = frozenset(
         "wickie-lint",
     }
 )
-_SHELL_CONTROL_RE = re.compile(r"[><;|`]|&&|\|\||\$\(")
-_PRIVATE_SEGMENT_RE = re.compile(r"(?:^|[/\\])private(?:$|[/\\])")
-_FRESNEL_RELATIVE_TARGETS = (
-    "inbox/",
-    "sources/",
-    "wiki/",
-    "private/",
-    "tags.md",
-    "log.md",
-    "todo.md",
-)
 
-_RELATED_HEADING_RE = re.compile(r"(?m)^## Related[ \t]*$")
-_OTHER_MAJOR_HEADING_RE = re.compile(r"(?m)^#{1,2} ")
-_BULLET_TAG_RE = re.compile(
-    r"^[ \t]*[-*][ \t]+(?:`#?([A-Za-z0-9][A-Za-z0-9/_-]*)`|"
-    r"\*\*#?([A-Za-z0-9][A-Za-z0-9/_-]*)\*\*|"
-    r"#?([A-Za-z0-9][A-Za-z0-9/_-]*))(?=[ \t]*(?:[:\-\u2013\u2014]|$))"
+_PATH_ARG_KEYS = (
+    "path",
+    "file_path",
+    "target_path",
+    "file",
+    "target",
+    "directory",
+    "dir",
+    "source",
+    "src",
+    "old_path",
+    "from_path",
+    "destination",
+    "dest",
+    "dst",
+    "new_path",
+    "to_path",
+    "cwd",
+    "working_dir",
+    "workdir",
 )
-_TABLE_TAG_RE = re.compile(
-    r"^[ \t]*\|[ \t]*`?#?([A-Za-z0-9][A-Za-z0-9/_-]*)`?[ \t]*\|"
+_SHELL_CONTROL_RE = re.compile(r"[><;|`]|&&|\|\||\$\(")
+_PRIVATE_SEGMENT_RE = re.compile(
+    rf"(?:^|[/\\'\" ]){re.escape(PRIVATE_ZONE_DIR)}(?:$|[/\\'\" ])"
+)
+_VAULT_ENV_VAR_RE = re.compile(
+    rf"\$\{{?{re.escape(VAULT_PATH_ENV_VAR)}\}}?(?![A-Za-z0-9_])"
+)
+_FRESNEL_RELATIVE_DIRS = (
+    INBOX_DIR,
+    SOURCES_DIR,
+    WIKISPACE_DIR,
+    PRIVATE_ZONE_DIR,
+    DAILY_DIR,
+)
+_FRESNEL_RELATIVE_FILES = (
+    TAG_REGISTRY_FILE,
+    CHANGELOG_FILE,
+    TODO_FILE,
+)
+_FRESNEL_EMBEDDED_TARGET_RE = re.compile(
+    r"(?:^|[\s'\"(=,:/\\])"
+    r"(?:\./)?"
+    r"(?:"
+    rf"(?:{INBOX_DIR}|{SOURCES_DIR}|{WIKISPACE_DIR}|{PRIVATE_ZONE_DIR}|{DAILY_DIR})/"
+    rf"|(?:{re.escape(TAG_REGISTRY_FILE)}|{re.escape(CHANGELOG_FILE)}|{re.escape(TODO_FILE)})(?=$|[\s'\"),;:])"
+    r"|[A-Za-z0-9._/-]+\.canvas(?=$|[\s'\"),;:])"
+    r")"
 )
 
 
@@ -110,61 +167,67 @@ def _extract_text(args: dict[str, Any], keys: tuple[str, ...]) -> str | None:
     return None
 
 
-def _split_frontmatter(text: str) -> tuple[dict[str, Any], str, str | None]:
-    normalized = text.replace("\r\n", "\n")
-    if not normalized.startswith("---\n"):
-        return {}, normalized, None
-
-    closing_match = re.search(r"(?m)^---[ \t]*$", normalized[4:])
-    if closing_match is None:
-        return {}, normalized, "Unterminated YAML frontmatter block."
-
-    raw_yaml = normalized[4 : 4 + closing_match.start()]
-    body_start = 4 + closing_match.end()
-    body = normalized[body_start:]
-    if body.startswith("\n"):
-        body = body[1:]
-
-    try:
-        parsed = yaml.safe_load(raw_yaml)
-    except yaml.YAMLError as exc:
-        return {}, normalized, f"Malformed YAML frontmatter: {exc}"
-
-    if parsed is None:
-        return {}, body, None
-    if not isinstance(parsed, dict):
-        return {}, normalized, "YAML frontmatter must be a key-value mapping."
-
-    return parsed, body, None
+def _iter_string_values(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        collected: list[str] = []
+        for nested in value.values():
+            collected.extend(_iter_string_values(nested))
+        return collected
+    if isinstance(value, (list, tuple, set)):
+        collected = []
+        for nested in value:
+            collected.extend(_iter_string_values(nested))
+        return collected
+    return []
 
 
-def _split_prose_and_related(body: str) -> tuple[str, str | None, str | None]:
-    matches = list(_RELATED_HEADING_RE.finditer(body))
-    if not matches:
-        return body.strip("\n"), None, None
+def _text_references_fresnel(text: str, vault_root: Path) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return False
 
-    last_match = matches[-1]
-    prose_part = body[: last_match.start()].strip("\n")
-    related_part = body[last_match.end() :]
-    if _OTHER_MAJOR_HEADING_RE.search(related_part):
-        return (
-            prose_part,
-            related_part,
-            "Additional top-level or level-2 headings after '## Related' are not permitted.",
-        )
+    vault_str = str(vault_root)
+    if vault_str in stripped:
+        return True
 
-    return prose_part, related_part, None
+    if _VAULT_ENV_VAR_RE.search(stripped):
+        return True
+
+    normalized = stripped.replace("\\", "/")
+    if normalized.startswith("./"):
+        normalized = normalized[2:]
+
+    if normalized in _FRESNEL_RELATIVE_DIRS or normalized in _FRESNEL_RELATIVE_FILES:
+        return True
+
+    if any(normalized.startswith(f"{directory}/") for directory in _FRESNEL_RELATIVE_DIRS):
+        return True
+
+    if normalized.endswith(".canvas"):
+        return True
+
+    if _FRESNEL_EMBEDDED_TARGET_RE.search(stripped):
+        return True
+
+    if "/" in normalized and not normalized.startswith(("http://", "https://")):
+        candidate = Path(normalized).expanduser().resolve(strict=False)
+        if candidate.is_relative_to(vault_root):
+            return True
+
+    return False
 
 
 def _validate_non_destructive_enrichment(
     original_text: str,
     proposed_text: str,
 ) -> PolicyDecision | None:
-    orig_fm, orig_body, orig_err = _split_frontmatter(original_text)
+    orig_fm, orig_body, orig_err = split_frontmatter(original_text)
     if orig_err is not None:
         return block(f"Cannot verify Enrichment on malformed original frontmatter: {orig_err}")
 
-    new_fm, new_body, new_err = _split_frontmatter(proposed_text)
+    new_fm, new_body, new_err = split_frontmatter(proposed_text)
     if new_err is not None:
         return block(f"Proposed Enrichment has invalid frontmatter: {new_err}")
 
@@ -184,11 +247,11 @@ def _validate_non_destructive_enrichment(
             f"Frontmatter keys outside the Enrichment allowlist are blocked: {joined}."
         )
 
-    orig_prose, _, orig_rel_err = _split_prose_and_related(orig_body)
+    orig_prose, _, orig_rel_err = extract_original_prose(orig_body)
     if orig_rel_err is not None:
         return block(orig_rel_err)
 
-    new_prose, _, new_rel_err = _split_prose_and_related(new_body)
+    new_prose, _, new_rel_err = extract_original_prose(new_body)
     if new_rel_err is not None:
         return block(new_rel_err)
 
@@ -294,12 +357,12 @@ def _evaluate_inbox_mutation(
         if settle_block is not None:
             return settle_block
 
-        rel_under_inbox = resolved.relative_to(vault_root / "inbox")
-        source_counterpart = vault_root / "sources" / rel_under_inbox
+        rel_under_inbox = resolved.relative_to(vault_root / INBOX_DIR)
+        source_counterpart = vault_root / SOURCES_DIR / rel_under_inbox
         if not source_counterpart.is_file():
             return block(
                 f"Cannot delete Inbox file '{resolved.name}' before a verbatim-preserved "
-                f"Source exists at 'sources/{rel_under_inbox.as_posix()}'."
+                f"Source exists at '{SOURCES_DIR}/{rel_under_inbox.as_posix()}'."
             )
 
         enrichment_block = _validate_non_destructive_enrichment(
@@ -312,7 +375,7 @@ def _evaluate_inbox_mutation(
 
     return block(
         f"Existing Inbox file '{resolved.name}' cannot be modified in place; "
-        "triage settled items into sources/ instead."
+        f"triage settled items into {SOURCES_DIR}/ instead."
     )
 
 
@@ -341,12 +404,12 @@ def _evaluate_sources_mutation(
     if tool_name not in {"write_file", "create_file"}:
         return block(f"Cannot apply '{tool_name}' to non-existent Source '{resolved.name}'.")
 
-    rel_under_sources = resolved.relative_to(vault_root / "sources")
-    inbox_origin = vault_root / "inbox" / rel_under_sources
+    rel_under_sources = resolved.relative_to(vault_root / SOURCES_DIR)
+    inbox_origin = vault_root / INBOX_DIR / rel_under_sources
     if not inbox_origin.is_file():
         return block(
-            f"Cannot create Source 'sources/{rel_under_sources.as_posix()}' without a "
-            f"matching Inbox file at 'inbox/{rel_under_sources.as_posix()}'."
+            f"Cannot create Source '{SOURCES_DIR}/{rel_under_sources.as_posix()}' without a "
+            f"matching Inbox file at '{INBOX_DIR}/{rel_under_sources.as_posix()}'."
         )
 
     settle_block = _check_inbox_settled(inbox_origin, settle_seconds)
@@ -366,32 +429,13 @@ def _evaluate_sources_mutation(
     return approve()
 
 
-def _extract_registered_tags(text: str) -> frozenset[str]:
-    tags: set[str] = set()
-    for line in text.splitlines():
-        bullet_match = _BULLET_TAG_RE.match(line)
-        if bullet_match is not None:
-            tag = next((g for g in bullet_match.groups() if g is not None), None)
-            if tag is not None:
-                tags.add(tag.lower())
-            continue
-
-        table_match = _TABLE_TAG_RE.match(line)
-        if table_match is not None:
-            candidate = table_match.group(1).lower()
-            if candidate not in {"tag", "tags", "name"}:
-                tags.add(candidate)
-
-    return frozenset(tags)
-
-
 def _evaluate_tags_registry_mutation(
     tool_name: str,
     resolved: Path,
     args: dict[str, Any],
 ) -> PolicyDecision:
     if tool_name in DELETE_TOOLS:
-        return block("Deleting Tag Registry 'tags.md' is blocked.")
+        return block(f"Deleting Tag Registry '{TAG_REGISTRY_FILE}' is blocked.")
 
     existing_text = resolved.read_text(encoding="utf-8") if resolved.exists() else None
     proposed_text, err = _compute_proposed_text(tool_name, existing_text, args)
@@ -399,8 +443,8 @@ def _evaluate_tags_registry_mutation(
         return block(err or "Unable to validate Tag Registry update.")
 
     if existing_text is not None:
-        existing_tags = _extract_registered_tags(existing_text)
-        proposed_tags = _extract_registered_tags(proposed_text)
+        existing_tags = parse_registered_tags(existing_text)
+        proposed_tags = parse_registered_tags(proposed_text)
         removed_tags = sorted(existing_tags - proposed_tags)
         if removed_tags:
             joined = ", ".join(removed_tags)
@@ -417,7 +461,7 @@ def _evaluate_changelog_mutation(
     args: dict[str, Any],
 ) -> PolicyDecision:
     if tool_name in DELETE_TOOLS:
-        return block("Deleting Changelog 'log.md' is blocked.")
+        return block(f"Deleting Changelog '{CHANGELOG_FILE}' is blocked.")
 
     existing_text = resolved.read_text(encoding="utf-8") if resolved.exists() else None
     proposed_text, err = _compute_proposed_text(tool_name, existing_text, args)
@@ -425,7 +469,9 @@ def _evaluate_changelog_mutation(
         return block(err or "Unable to validate Changelog append.")
 
     if existing_text is not None and not proposed_text.startswith(existing_text):
-        return block("Changelog 'log.md' is strictly append-only; existing entries cannot change.")
+        return block(
+            f"Changelog '{CHANGELOG_FILE}' is strictly append-only; existing entries cannot change."
+        )
 
     return approve()
 
@@ -447,24 +493,10 @@ def _command_targets_fresnel(
         if cwd_path.is_relative_to(vault_root):
             return True
 
-    vault_str = str(vault_root)
-    if vault_str in command:
+    if _text_references_fresnel(command, vault_root):
         return True
 
-    for token in tokens:
-        if vault_str in token:
-            return True
-        if any(
-            token == prefix or token.startswith(prefix)
-            for prefix in _FRESNEL_RELATIVE_TARGETS
-        ):
-            return True
-        if "/" in token:
-            candidate = Path(token).expanduser().resolve(strict=False)
-            if candidate.is_relative_to(vault_root):
-                return True
-
-    return False
+    return any(_text_references_fresnel(token, vault_root) for token in tokens)
 
 
 def _is_lint_cli_invocation(tokens: list[str]) -> bool:
@@ -491,8 +523,10 @@ def _evaluate_shell_tool(args: dict[str, Any], vault_root: Path) -> PolicyDecisi
     if not tokens:
         return block("Empty shell command; blocking fail-closed.")
 
-    if any(_PRIVATE_SEGMENT_RE.search(token) for token in tokens):
-        return block("Shell access targeting Private Zone 'private/' is blocked.")
+    if _PRIVATE_SEGMENT_RE.search(command) or any(
+        _PRIVATE_SEGMENT_RE.search(token) for token in tokens
+    ):
+        return block(f"Shell access targeting Private Zone '{PRIVATE_ZONE_DIR}/' is blocked.")
 
     targets_vault = _command_targets_fresnel(command, tokens, args, vault_root)
     if not targets_vault:
@@ -517,11 +551,34 @@ def _evaluate_shell_tool(args: dict[str, Any], vault_root: Path) -> PolicyDecisi
     )
 
 
+def _evaluate_non_vault_or_unknown_tool(
+    tool_name: str,
+    args: dict[str, Any],
+    vault_root: Path,
+) -> PolicyDecision:
+    if tool_name in NON_VAULT_BUILTIN_TOOLS:
+        for key in _PATH_ARG_KEYS:
+            value = args.get(key)
+            if isinstance(value, str) and _text_references_fresnel(value, vault_root):
+                return block(
+                    f"Tool '{tool_name}' cannot target Fresnel path '{value}'."
+                )
+        return approve()
+
+    for value in _iter_string_values(args):
+        if _text_references_fresnel(value, vault_root):
+            return block(
+                f"Unknown tool '{tool_name}' targeting Fresnel is blocked fail-closed."
+            )
+
+    return approve()
+
+
 def evaluate_tool_call(
     tool_name: str,
     args: dict[str, Any],
     vault_root: Path,
-    settle_seconds: int = 300,
+    settle_seconds: int = DEFAULT_SETTLE_SECONDS,
 ) -> PolicyDecision:
     """Evaluate a Hermes tool call against the Fresnel vault allowlist."""
     if tool_name in SHELL_TOOLS:
@@ -533,8 +590,8 @@ def evaluate_tool_call(
             resolved, err = _resolve_in_vault(raw_path, vault_root)
             if err is not None:
                 return block(err)
-            if resolved is not None and _is_inside_area(resolved, vault_root, "private"):
-                return block("Access to Private Zone 'private/' is blocked.")
+            if resolved is not None and _is_inside_area(resolved, vault_root, PRIVATE_ZONE_DIR):
+                return block(f"Access to Private Zone '{PRIVATE_ZONE_DIR}/' is blocked.")
         return approve()
 
     if tool_name in WRITE_TOOLS or tool_name in PATCH_TOOLS or tool_name in DELETE_TOOLS:
@@ -546,21 +603,21 @@ def evaluate_tool_call(
         if err is not None or resolved is None:
             return block(err or f"Path '{raw_path}' escapes the Fresnel vault root.")
 
-        if _is_inside_subdir(resolved, vault_root, "wiki"):
+        if _is_inside_subdir(resolved, vault_root, WIKISPACE_DIR):
             return approve()
 
-        if _is_inside_subdir(resolved, vault_root, "inbox"):
+        if _is_inside_subdir(resolved, vault_root, INBOX_DIR):
             return _evaluate_inbox_mutation(tool_name, resolved, vault_root, settle_seconds)
 
-        if _is_inside_subdir(resolved, vault_root, "sources"):
+        if _is_inside_subdir(resolved, vault_root, SOURCES_DIR):
             return _evaluate_sources_mutation(
                 tool_name, resolved, args, vault_root, settle_seconds
             )
 
-        if _is_root_file(resolved, vault_root, "tags.md"):
+        if _is_root_file(resolved, vault_root, TAG_REGISTRY_FILE):
             return _evaluate_tags_registry_mutation(tool_name, resolved, args)
 
-        if _is_root_file(resolved, vault_root, "log.md"):
+        if _is_root_file(resolved, vault_root, CHANGELOG_FILE):
             return _evaluate_changelog_mutation(tool_name, resolved, args)
 
         return block(f"Write to '{raw_path}' is outside the Fresnel allowlist.")
@@ -578,13 +635,13 @@ def evaluate_tool_call(
         if dst_err is not None or dst_resolved is None:
             return block(dst_err or "Move destination path escapes the Fresnel vault root.")
 
-        if _is_inside_subdir(src_resolved, vault_root, "wiki") and _is_inside_subdir(
-            dst_resolved, vault_root, "wiki"
+        if _is_inside_subdir(src_resolved, vault_root, WIKISPACE_DIR) and _is_inside_subdir(
+            dst_resolved, vault_root, WIKISPACE_DIR
         ):
             return approve()
 
-        if _is_inside_subdir(src_resolved, vault_root, "inbox") and _is_inside_subdir(
-            dst_resolved, vault_root, "sources"
+        if _is_inside_subdir(src_resolved, vault_root, INBOX_DIR) and _is_inside_subdir(
+            dst_resolved, vault_root, SOURCES_DIR
         ):
             settle_block = _check_inbox_settled(src_resolved, settle_seconds)
             if settle_block is not None:
@@ -605,4 +662,4 @@ def evaluate_tool_call(
 
         return block(f"Move from '{raw_src}' to '{raw_dst}' is outside the Fresnel allowlist.")
 
-    return block(f"Tool '{tool_name}' is not permitted by the Fresnel guardrail.")
+    return _evaluate_non_vault_or_unknown_tool(tool_name, args, vault_root)

@@ -6,7 +6,7 @@ import re
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -15,8 +15,18 @@ from wickie_agent.vault_contract import (
     EXCLUDED_SCAN_DIRS,
     INBOX_DIR,
     TAG_REGISTRY_FILE,
+    extract_frontmatter_tags,
+    parse_registered_tags,
+    split_frontmatter_lines,
 )
 
+
+LintFindingCode = Literal[
+    "broken_wikilink",
+    "unquoted_yaml_wikilink",
+    "unregistered_tag",
+    "stuck_inbox_item",
+]
 
 WIKILINK_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
 YAML_QUOTED_OR_COMMENT_RE = re.compile(
@@ -30,17 +40,11 @@ FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 URL_RE = re.compile(r"https?://\S+")
 MD_LINK_RE = re.compile(r"\[[^\]]*\]\([^)]*\)")
 INLINE_TAG_RE = re.compile(r"(?<![\w/#])#([A-Za-z][A-Za-z0-9_/-]*)")
-REGISTRY_BULLET_TAG_RE = re.compile(
-    r"^\s*[-*]\s+(?:`#?([A-Za-z][A-Za-z0-9_/-]*)`|#([A-Za-z][A-Za-z0-9_/-]*)(?=\s|$|[:,-]))"
-)
-REGISTRY_TABLE_TAG_RE = re.compile(
-    r"^\s*\|\s*(?:`#?([A-Za-z][A-Za-z0-9_/-]*)`|#([A-Za-z][A-Za-z0-9_/-]*))\s*\|"
-)
 
 
 @dataclass(frozen=True)
 class LintFinding:
-    code: str
+    code: LintFindingCode
     path: str
     message: str
     line: int | None = None
@@ -96,29 +100,6 @@ def _build_wikilink_index(
     return frozenset(targets)
 
 
-def _split_frontmatter(
-    lines: tuple[str, ...],
-) -> tuple[tuple[tuple[int, str], ...], tuple[tuple[int, str], ...]]:
-    if not lines or lines[0].strip() != "---":
-        body = tuple((idx + 1, line) for idx, line in enumerate(lines))
-        return (), body
-
-    for idx in range(1, len(lines)):
-        if lines[idx].strip() in ("---", "..."):
-            frontmatter = tuple(
-                (line_no, lines[line_no - 1])
-                for line_no in range(2, idx + 1)
-            )
-            body = tuple(
-                (line_no, lines[line_no - 1])
-                for line_no in range(idx + 2, len(lines) + 1)
-            )
-            return frontmatter, body
-
-    body = tuple((idx + 1, line) for idx, line in enumerate(lines))
-    return (), body
-
-
 def _parse_frontmatter_yaml(
     frontmatter_lines: tuple[tuple[int, str], ...],
 ) -> dict[str, Any]:
@@ -134,58 +115,12 @@ def _parse_frontmatter_yaml(
     return parsed if isinstance(parsed, dict) else {}
 
 
-def _extract_frontmatter_tags(frontmatter_data: dict[str, Any]) -> tuple[str, ...]:
-    raw_tags = frontmatter_data.get("tags", frontmatter_data.get("tag"))
-    if raw_tags is None:
-        return ()
-
-    if isinstance(raw_tags, str):
-        pieces = re.split(r"[\s,]+", raw_tags.strip())
-        return tuple(
-            piece.lstrip("#").strip()
-            for piece in pieces
-            if piece.lstrip("#").strip()
-        )
-
-    if isinstance(raw_tags, list):
-        tags: list[str] = []
-        for item in raw_tags:
-            if isinstance(item, str):
-                cleaned = item.lstrip("#").strip()
-                if cleaned:
-                    tags.append(cleaned)
-        return tuple(tags)
-
-    return ()
-
-
 def _load_registered_tags(vault_root: Path) -> frozenset[str]:
     registry_path = vault_root / TAG_REGISTRY_FILE
     if not registry_path.is_file():
         return frozenset()
 
-    lines = tuple(registry_path.read_text(encoding="utf-8").splitlines())
-    frontmatter_lines, body_lines = _split_frontmatter(lines)
-    registered: set[str] = {
-        tag.lower()
-        for tag in _extract_frontmatter_tags(_parse_frontmatter_yaml(frontmatter_lines))
-    }
-
-    for _, raw_line in body_lines:
-        bullet_match = REGISTRY_BULLET_TAG_RE.match(raw_line)
-        if bullet_match:
-            tag = bullet_match.group(1) or bullet_match.group(2)
-            if tag:
-                registered.add(tag.lower())
-            continue
-
-        table_match = REGISTRY_TABLE_TAG_RE.match(raw_line)
-        if table_match:
-            tag = table_match.group(1) or table_match.group(2)
-            if tag:
-                registered.add(tag.lower())
-
-    return frozenset(registered)
+    return parse_registered_tags(registry_path.read_text(encoding="utf-8"))
 
 
 def _strip_yaml_comments(raw_line: str) -> str:
@@ -296,7 +231,7 @@ def _check_unregistered_tags(
 
     findings: list[LintFinding] = []
     frontmatter_data = _parse_frontmatter_yaml(frontmatter_lines)
-    for tag in _extract_frontmatter_tags(frontmatter_data):
+    for tag in extract_frontmatter_tags(frontmatter_data):
         if tag.lower() not in registered_tags:
             findings.append(
                 LintFinding(
@@ -386,7 +321,7 @@ def lint_vault(
     for md_path in markdown_files:
         rel_path = md_path.relative_to(resolved_root).as_posix()
         lines = tuple(md_path.read_text(encoding="utf-8").splitlines())
-        frontmatter_lines, body_lines = _split_frontmatter(lines)
+        frontmatter_lines, body_lines = split_frontmatter_lines(lines)
         visible_body_lines = _iter_non_code_body_lines(body_lines)
 
         findings.extend(_check_unquoted_yaml_wikilinks(rel_path, frontmatter_lines))

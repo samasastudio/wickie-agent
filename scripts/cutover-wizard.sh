@@ -207,6 +207,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/.." && pwd)"
 tf_dir="${repo_root}/infra/terraform"
 tfvars_file="${tf_dir}/terraform.tfvars"
+VM_REPO_DIR="${VM_REPO_DIR:-/opt/wickie-agent}"
 
 add_gcp_secret() {
   local secret_name="$1"
@@ -349,8 +350,9 @@ stage "VM bootstrap and first-time Obsidian Headless Sync"
 say "Bootstrap ${VM_NAME} and complete first-time interactive obsidian-headless login for fresnel-wiki."
 note "ADR-0001 rules: fresnel-wiki lives strictly outside Git; Obsidian Desktop Sync stays on personal devices only."
 step "1. Connect via IAP SSH: gcloud compute ssh ${VM_NAME} --zone=${GCP_ZONE} --project=${GCP_PROJECT_ID} --tunnel-through-iap"
-step "2. Clone wickie-agent on the VM and run: sudo ./scripts/bootstrap-vm.sh --project ${GCP_PROJECT_ID}"
-step "3. Run interactive Obsidian login as wickie: sudo -u wickie ob login"
+step "2. Clone or update wickie-agent at ${VM_REPO_DIR} and run: cd ${VM_REPO_DIR} && sudo ./scripts/bootstrap-vm.sh --project ${GCP_PROJECT_ID}"
+note "   Unattended systemd timers remain disabled until Stage 7 smoke verification passes."
+step "3. If 2FA is enabled, complete interactive Obsidian login as wickie: sudo -u wickie ob login"
 step "4. Link non-Git fresnel-wiki: sudo -u wickie ob sync-setup --vault \"fresnel-wiki\" --path /var/lib/fresnel/fresnel-wiki --device-name \"wickie-gce-vm\""
 step "5. Enforce and verify Private Zone exclusion:"
 note "   sudo -u wickie ob sync-config --path /var/lib/fresnel/fresnel-wiki --excluded-folders \"private\""
@@ -388,18 +390,31 @@ note "Checks keyless ADC for gemini-4-hydrogen and gemini-4-neon (global endpoin
 
 if command -v gcloud >/dev/null 2>&1; then
   if confirm "Run scripts/smoke-live.sh on ${VM_NAME} now?"; then
-    gcloud compute ssh "$VM_NAME" \
+    if gcloud compute ssh "$VM_NAME" \
       --zone="$GCP_ZONE" \
       --project="$GCP_PROJECT_ID" \
       --tunnel-through-iap \
-      --command="sudo -u wickie bash -lc 'cd /opt/wickie-agent && ./scripts/smoke-live.sh'" \
-      || SKIPPED+=("Re-run ./scripts/smoke-live.sh on ${VM_NAME} after resolving any reported issue")
+      --command="sudo -u wickie bash -lc 'cd \"${VM_REPO_DIR}\" && ./scripts/smoke-live.sh'"; then
+      if confirm "Smoke check passed. Enable unattended systemd timers (wickie-enrich, wickie-compile, wickie-lint) on ${VM_NAME} now?"; then
+        gcloud compute ssh "$VM_NAME" \
+          --zone="$GCP_ZONE" \
+          --project="$GCP_PROJECT_ID" \
+          --tunnel-through-iap \
+          --command="cd \"${VM_REPO_DIR}\" && sudo ./scripts/bootstrap-vm.sh --enable-timers" \
+          || SKIPPED+=("Enable unattended timers on ${VM_NAME}: cd ${VM_REPO_DIR} && sudo ./scripts/bootstrap-vm.sh --enable-timers")
+      else
+        SKIPPED+=("Enable unattended timers on ${VM_NAME}: cd ${VM_REPO_DIR} && sudo ./scripts/bootstrap-vm.sh --enable-timers")
+      fi
+    else
+      SKIPPED+=("Re-run ${VM_REPO_DIR}/scripts/smoke-live.sh on ${VM_NAME}, then enable timers with: cd ${VM_REPO_DIR} && sudo ./scripts/bootstrap-vm.sh --enable-timers")
+    fi
   else
-    SKIPPED+=("Run ./scripts/smoke-live.sh on ${VM_NAME}")
+    SKIPPED+=("Run ${VM_REPO_DIR}/scripts/smoke-live.sh on ${VM_NAME}, then enable timers with: cd ${VM_REPO_DIR} && sudo ./scripts/bootstrap-vm.sh --enable-timers")
   fi
 else
-  step "On ${VM_NAME}, run: sudo -u wickie ./scripts/smoke-live.sh"
-  SKIPPED+=("Run ./scripts/smoke-live.sh on ${VM_NAME}")
+  step "On ${VM_NAME}, run: cd ${VM_REPO_DIR} && sudo -u wickie ./scripts/smoke-live.sh"
+  step "Only after smoke-live.sh passes, enable timers: cd ${VM_REPO_DIR} && sudo ./scripts/bootstrap-vm.sh --enable-timers"
+  SKIPPED+=("Run ${VM_REPO_DIR}/scripts/smoke-live.sh on ${VM_NAME} and enable timers with sudo ./scripts/bootstrap-vm.sh --enable-timers")
 fi
 
 finish
