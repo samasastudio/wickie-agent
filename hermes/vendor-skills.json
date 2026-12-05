@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "profile": "wickie",
+  "vendor": [
+    {
+      "name": "obsidian-skills",
+      "repository": "obsidianmd/obsidian-skills",
+      "url": "https://github.com/obsidianmd/obsidian-skills",
+      "ref": "main",
+      "skills": [
+        "obsidian-markdown",
+        "obsidian-bases",
+        "json-canvas",
+        "obsidian-headless",
+        "defuddle"
+      ]
+    }
+  ],
+  "local": [
+    {
+      "name": "fresnel-enrichment",
+      "path": "hermes/skills/fresnel-enrichment/SKILL.md",
+      "workflow": "enrichment",
+      "model": "gemini-4-hydrogen"
+    },
+    {
+      "name": "fresnel-compilation",
+      "path": "hermes/skills/fresnel-compilation/SKILL.md",
+      "workflow": "compilation",
+      "model": "gemini-4-neon"
+    },
+    {
+      "name": "fresnel-lint",
+      "path": "hermes/skills/fresnel-lint/SKILL.md",
+      "workflow": "lint",
+      "model": "gemini-4-neon"
+    },
+    {
+      "name": "fresnel-query",
+      "path": "hermes/skills/fresnel-query/SKILL.md",
+      "workflow": "query",
+      "model": "gemini-4-neon"
+    }
+  ]
+}
