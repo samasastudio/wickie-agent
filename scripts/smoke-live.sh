@@ -182,7 +182,10 @@ run_vertex_smoke_check() {
     fail_smoke "Unable to resolve GCP_PROJECT_ID from env, GCE metadata server, or gcloud config."
   fi
 
+  export PATH="/var/lib/wickie/.local/bin:/usr/local/bin:${PATH}"
   export GCP_PROJECT_ID="${project_id}"
+  export VERTEX_PROJECT_ID="${project_id}"
+  export VERTEX_REGION="${vertex_region}"
   export HERMES_HOME
 
   local endpoint="${endpoint_template//\$\{GCP_PROJECT_ID\}/${project_id}}"
@@ -210,10 +213,11 @@ run_vertex_smoke_check() {
     else
       set +e
       probe_output="$(
-        hermes run \
-          --profile "${HERMES_PROFILE}" \
+        hermes -p "${HERMES_PROFILE}" chat \
+          -q "Reply with the single word OK." \
+          --oneshot \
           --model "${model}" \
-          --prompt "Reply with the single word OK." 2>&1
+          --provider vertex 2>&1
       )"
       probe_status=$?
       set -e
