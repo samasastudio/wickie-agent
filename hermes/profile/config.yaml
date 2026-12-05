@@ -17,7 +17,7 @@ vault:
 
 model:
   provider: vertex
-  default: gemini-4-neon
+  default: google/gemini-4-neon
 
 vertex:
   region: global

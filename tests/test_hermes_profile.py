@@ -58,7 +58,7 @@ class TestHermesProfileConfig(unittest.TestCase):
         # Vertex AI OpenAI-compatible provider on global endpoint with keyless ADC
         model_cfg = config["model"]
         self.assertEqual(model_cfg["provider"], "vertex")
-        self.assertEqual(model_cfg["default"], "gemini-4-neon")
+        self.assertEqual(model_cfg["default"], "google/gemini-4-neon")
 
         vertex_cfg = config["vertex"]
         self.assertEqual(vertex_cfg["region"], "global")
@@ -137,20 +137,20 @@ class TestHermesProfileConfig(unittest.TestCase):
 
         self.assertEqual(routing["provider"], "vertex")
         self.assertEqual(routing["region"], "global")
-        self.assertEqual(routing["default_model"], "gemini-4-neon")
+        self.assertEqual(routing["default_model"], "google/gemini-4-neon")
 
         routes = routing["routes"]
-        self.assertEqual(routes["enrichment"]["model"], "gemini-4-hydrogen")
+        self.assertEqual(routes["enrichment"]["model"], "google/gemini-4-hydrogen")
         self.assertEqual(routes["enrichment"]["skill"], "fresnel-enrichment")
         self.assertEqual(routes["enrichment"]["settle_seconds"], 300)
 
-        self.assertEqual(routes["compilation"]["model"], "gemini-4-neon")
+        self.assertEqual(routes["compilation"]["model"], "google/gemini-4-neon")
         self.assertEqual(routes["compilation"]["skill"], "fresnel-compilation")
 
-        self.assertEqual(routes["lint"]["model"], "gemini-4-neon")
+        self.assertEqual(routes["lint"]["model"], "google/gemini-4-neon")
         self.assertEqual(routes["lint"]["skill"], "fresnel-lint")
 
-        self.assertEqual(routes["query"]["model"], "gemini-4-neon")
+        self.assertEqual(routes["query"]["model"], "google/gemini-4-neon")
         self.assertEqual(routes["query"]["skill"], "fresnel-query")
 
     def test_soul_and_bounded_memory_respect_glossary_and_2200_char_limit(
@@ -269,7 +269,7 @@ class TestWickieSkills(unittest.TestCase):
         frontmatter, body = parse_skill_markdown(skill_path)
         self.assertEqual(frontmatter["name"], "fresnel-enrichment")
         self.assertTrue(frontmatter["description"])
-        self.assertEqual(frontmatter["model"], "gemini-4-hydrogen")
+        self.assertEqual(frontmatter["model"], "google/gemini-4-hydrogen")
         self.assertEqual(frontmatter["workflow"], "enrichment")
 
         self.assertNotIn("\u2014", body)
@@ -305,7 +305,7 @@ class TestWickieSkills(unittest.TestCase):
         frontmatter, body = parse_skill_markdown(skill_path)
         self.assertEqual(frontmatter["name"], "fresnel-compilation")
         self.assertTrue(frontmatter["description"])
-        self.assertEqual(frontmatter["model"], "gemini-4-neon")
+        self.assertEqual(frontmatter["model"], "google/gemini-4-neon")
         self.assertEqual(frontmatter["workflow"], "compilation")
 
         self.assertNotIn("\u2014", body)
@@ -338,7 +338,7 @@ class TestWickieSkills(unittest.TestCase):
         frontmatter, body = parse_skill_markdown(skill_path)
         self.assertEqual(frontmatter["name"], "fresnel-lint")
         self.assertTrue(frontmatter["description"])
-        self.assertEqual(frontmatter["model"], "gemini-4-neon")
+        self.assertEqual(frontmatter["model"], "google/gemini-4-neon")
         self.assertEqual(frontmatter["workflow"], "lint")
         self.assertEqual(
             frontmatter["lint_cli"]["module"],
@@ -387,7 +387,7 @@ class TestWickieSkills(unittest.TestCase):
         frontmatter, body = parse_skill_markdown(skill_path)
         self.assertEqual(frontmatter["name"], "fresnel-query")
         self.assertTrue(frontmatter["description"])
-        self.assertEqual(frontmatter["model"], "gemini-4-neon")
+        self.assertEqual(frontmatter["model"], "google/gemini-4-neon")
         self.assertEqual(frontmatter["workflow"], "query")
 
         self.assertNotIn("\u2014", body)

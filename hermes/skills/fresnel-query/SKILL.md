@@ -2,7 +2,7 @@
 name: fresnel-query
 description: Interactive Query and exploration over Fresnel via Herdr and Ovis, grounding answers in Wiki Pages and Sources and routing new exploratory sparks to the Inbox.
 workflow: query
-model: gemini-4-neon
+model: google/gemini-4-neon
 provider: vertex
 region: global
 dependencies:

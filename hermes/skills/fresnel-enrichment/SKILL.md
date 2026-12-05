@@ -2,7 +2,7 @@
 name: fresnel-enrichment
 description: Non-destructive Inbox-to-Sources triage and Enrichment for Fresnel with Tag Registry discipline, URL lookup, verbatim prose preservation, and Changelog logging.
 workflow: enrichment
-model: gemini-4-hydrogen
+model: google/gemini-4-hydrogen
 provider: vertex
 region: global
 dependencies:

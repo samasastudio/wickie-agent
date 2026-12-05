@@ -2,7 +2,7 @@
 name: fresnel-compilation
 description: Nightly Compilation of accumulated Sources into Fresnel's emergent Wikispace with native wikilinks, Obsidian Bases, JSON Canvas boards, and bespoke HTML visualizations.
 workflow: compilation
-model: gemini-4-neon
+model: google/gemini-4-neon
 provider: vertex
 region: global
 dependencies:

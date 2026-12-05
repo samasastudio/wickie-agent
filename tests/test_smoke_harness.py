@@ -258,8 +258,8 @@ class TestSmokeVertexProbe(unittest.TestCase):
             self.assertEqual(
                 recorded,
                 [
-                    f"gemini-4-hydrogen|{expected_endpoint}|wickie",
-                    f"gemini-4-neon|{expected_endpoint}|wickie",
+                    f"google/gemini-4-hydrogen|{expected_endpoint}|wickie",
+                    f"google/gemini-4-neon|{expected_endpoint}|wickie",
                 ],
             )
 
@@ -274,7 +274,7 @@ class TestSmokeVertexProbe(unittest.TestCase):
             probe_cmd = write_executable(
                 tmp_path / "failing-vertex-probe.sh",
                 "#!/usr/bin/env bash\n"
-                "if [[ \"$1\" == 'gemini-4-neon' ]]; then\n"
+                "if [[ \"$1\" == 'google/gemini-4-neon' ]]; then\n"
                 "  echo 'HTTP 403 PermissionDenied: aiplatform.endpoints.predict' >&2\n"
                 "  exit 42\n"
                 "fi\n"

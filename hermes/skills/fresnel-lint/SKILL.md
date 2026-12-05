@@ -2,7 +2,7 @@
 name: fresnel-lint
 description: Weekly paired Lint for Fresnel combining the deterministic Lint CLI with deep LLM review for contradictions, staleness, orphan Wiki Pages, and visualization refreshes.
 workflow: lint
-model: gemini-4-neon
+model: google/gemini-4-neon
 provider: vertex
 region: global
 lint_cli:

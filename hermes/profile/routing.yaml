@@ -3,30 +3,30 @@
 provider: vertex
 region: global
 endpoint: https://aiplatform.googleapis.com/v1/projects/${GCP_PROJECT_ID}/locations/global/endpoints/openapi
-default_model: gemini-4-neon
+default_model: google/gemini-4-neon
 
 routes:
   enrichment:
-    model: gemini-4-hydrogen
+    model: google/gemini-4-hydrogen
     skill: fresnel-enrichment
     cadence: every 1 to 2 hours
     settle_seconds: 300
     description: Frequent Inbox triage and non-destructive Enrichment into Sources.
 
   compilation:
-    model: gemini-4-neon
+    model: google/gemini-4-neon
     skill: fresnel-compilation
     cadence: nightly
     description: Nightly synthesis of accumulated Sources into the emergent Wikispace, canvases, Obsidian Bases, and HTML visualizations.
 
   lint:
-    model: gemini-4-neon
+    model: google/gemini-4-neon
     skill: fresnel-lint
     cadence: weekly
     description: Weekly deep LLM Lint paired with the deterministic Lint CLI and HTML visualization refreshes.
 
   query:
-    model: gemini-4-neon
+    model: google/gemini-4-neon
     skill: fresnel-query
     cadence: interactive
     description: Interactive Herdr and Ovis exploration over Fresnel with exploratory sparks routed to Inbox.

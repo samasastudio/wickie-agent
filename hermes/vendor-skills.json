@@ -21,25 +21,25 @@
       "name": "fresnel-enrichment",
       "path": "hermes/skills/fresnel-enrichment/SKILL.md",
       "workflow": "enrichment",
-      "model": "gemini-4-hydrogen"
+      "model": "google/gemini-4-hydrogen"
     },
     {
       "name": "fresnel-compilation",
       "path": "hermes/skills/fresnel-compilation/SKILL.md",
       "workflow": "compilation",
-      "model": "gemini-4-neon"
+      "model": "google/gemini-4-neon"
     },
     {
       "name": "fresnel-lint",
       "path": "hermes/skills/fresnel-lint/SKILL.md",
       "workflow": "lint",
-      "model": "gemini-4-neon"
+      "model": "google/gemini-4-neon"
     },
     {
       "name": "fresnel-query",
       "path": "hermes/skills/fresnel-query/SKILL.md",
       "workflow": "query",
-      "model": "gemini-4-neon"
+      "model": "google/gemini-4-neon"
     }
   ]
 }
