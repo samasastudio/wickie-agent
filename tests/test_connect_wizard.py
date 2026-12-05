@@ -93,6 +93,9 @@ class TestConnectWizard(unittest.TestCase):
 
         required_snippets = (
             "tailscale",
+            "ensure_local_tailscale",
+            "tailscale.com/install.sh",
+            "sudo tailscale up",
             "TAILSCALE_HOST",
             "can_resolve_host",
             "gcloud compute ssh",

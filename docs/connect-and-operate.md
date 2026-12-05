@@ -10,7 +10,7 @@ For a guided menu with zero copy/paste after a reboot, run:
 ./scripts/connect-wizard.sh
 ```
 
-The wizard remembers your VM target and preferred transport (`tailscale` or `iap`) in `.env` and lets you pick from six options in one step. If you are running from an isolated Linux VM where local `tailscale` is not installed, choose `2) iap` (the wizard automatically recommends IAP when local Tailscale is absent).
+The wizard remembers your VM target and preferred transport (`tailscale` or `iap`) in `.env`, checks local Tailscale automatically (offering to install it, start `tailscaled`, or run `sudo tailscale up` right inside Stage 1, or fall back to `2) iap`), and lets you pick from six options in one step:
 
 1. **Hermes Web Dashboard**: starts a background SSH tunnel on `127.0.0.1:9119` (or reuses an existing one) and opens `http://127.0.0.1:9119`.
 2. **Herdr + Wickie TUI**: attaches via `herdr --remote` over Tailscale (or opens `hermes -p wickie` over IAP SSH).

@@ -244,6 +244,33 @@ wrap_wickie_cmd() {
   printf 'export PATH="/var/lib/wickie/.local/bin:/usr/local/bin:$PATH"; [ -r /etc/wickie/wickie.env ] && set -a && . /etc/wickie/wickie.env && set +a; %s' "$inner_cmd"
 }
 
+# Helper: optionally install, start, and sign in local Tailscale during Stage 1.
+ensure_local_tailscale() {
+  if ! command -v tailscale >/dev/null 2>&1; then
+    warn "Tailscale is not installed in this environment."
+    if confirm "Install Tailscale now so you can use fast Tailscale SSH and herdr --remote?"; then
+      curl -fsSL https://tailscale.com/install.sh | sudo sh
+      if command -v systemctl >/dev/null 2>&1; then
+        sudo systemctl enable --now tailscaled
+      fi
+    else
+      return 0
+    fi
+  fi
+
+  if command -v systemctl >/dev/null 2>&1 && ! systemctl is-active --quiet tailscaled 2>/dev/null; then
+    say "Starting tailscaled service..."
+    sudo systemctl enable --now tailscaled || warn "Could not start tailscaled automatically."
+  fi
+
+  if ! tailscale status >/dev/null 2>&1; then
+    warn "Tailscale is installed but not signed in on this machine."
+    if confirm "Run 'sudo tailscale up' now to sign in?"; then
+      sudo tailscale up || warn "tailscale up did not finish cleanly; you can still use IAP SSH."
+    fi
+  fi
+}
+
 # Helper: run a non-interactive command on the VM over the chosen transport.
 run_remote_ssh() {
   local wrapped_cmd
@@ -386,13 +413,15 @@ if [[ -n "$GCP_PROJECT_ID" ]]; then
 fi
 write_env GCP_ZONE "$GCP_ZONE"
 
+ensure_local_tailscale
+
 if command -v tailscale >/dev/null 2>&1 && tailscale status 2>/dev/null | grep -q "$VM_NAME"; then
   tailscale_visible="true"
   transport_default="tailscale"
   say "Tailscale sees ${VM_NAME} on your tailnet."
 else
   transport_default="iap"
-  warn "Tailscale is not running in this shell; recommending option 2 (iap)."
+  warn "Tailscale does not currently see ${VM_NAME}; recommending option 2 (iap)."
 fi
 
 step "1) tailscale  (Fast, zero public ports, supports herdr --remote when local Tailscale is running)"
