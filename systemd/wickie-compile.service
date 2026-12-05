@@ -1,0 +1,15 @@
+[Unit]
+Description=Wickie Fresnel Nightly Compilation Pass (Sources to Wikispace)
+After=network-online.target fresnel-obsidian-sync.service
+Wants=fresnel-obsidian-sync.service
+
+[Service]
+Type=oneshot
+User=wickie
+Group=wickie
+Environment=HERMES_HOME=/var/lib/wickie/.hermes
+Environment=FRESNEL_VAULT_PATH=/var/lib/fresnel/fresnel-wiki
+EnvironmentFile=-/etc/wickie/wickie.env
+WorkingDirectory=/var/lib/wickie
+ExecStart=/usr/local/bin/wickie-trigger.sh compile --vault /var/lib/fresnel/fresnel-wiki
+NoNewPrivileges=true

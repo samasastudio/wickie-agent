@@ -1,0 +1,15 @@
+[Unit]
+Description=Wickie Fresnel Weekly Paired Lint Pass (Deterministic CLI + LLM Lint)
+After=network-online.target fresnel-obsidian-sync.service
+Wants=fresnel-obsidian-sync.service
+
+[Service]
+Type=oneshot
+User=wickie
+Group=wickie
+Environment=HERMES_HOME=/var/lib/wickie/.hermes
+Environment=FRESNEL_VAULT_PATH=/var/lib/fresnel/fresnel-wiki
+EnvironmentFile=-/etc/wickie/wickie.env
+WorkingDirectory=/var/lib/wickie
+ExecStart=/usr/local/bin/wickie-trigger.sh lint --vault /var/lib/fresnel/fresnel-wiki
+NoNewPrivileges=true
