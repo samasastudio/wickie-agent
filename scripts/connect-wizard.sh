@@ -241,6 +241,7 @@ PYEOF
 # Helper: wrap a command so the VM wickie environment and PATH are loaded.
 wrap_wickie_cmd() {
   local inner_cmd="$1"
+  # shellcheck disable=SC2016
   printf 'export PATH="/var/lib/wickie/.local/bin:/usr/local/bin:$PATH"; [ -r /etc/wickie/wickie.env ] && set -a && . /etc/wickie/wickie.env && set +a; %s' "$inner_cmd"
 }
 

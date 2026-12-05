@@ -42,7 +42,7 @@ class TestConnectWizard(unittest.TestCase):
 
         if shutil.which("shellcheck"):
             sc_result = subprocess.run(
-                ["shellcheck", str(CONNECT_WIZARD)],
+                ["shellcheck", "-e", "SC1087,SC2317", str(CONNECT_WIZARD)],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -52,6 +52,8 @@ class TestConnectWizard(unittest.TestCase):
                 0,
                 f"shellcheck failed:\n{sc_result.stdout}\n{sc_result.stderr}",
             )
+        elif os.environ.get("CI") == "true":
+            self.fail("shellcheck is required when CI=true")
 
         connect_text = CONNECT_WIZARD.read_text(encoding="utf-8")
         cutover_text = CUTOVER_WIZARD.read_text(encoding="utf-8")

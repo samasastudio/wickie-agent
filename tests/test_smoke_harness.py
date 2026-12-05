@@ -140,8 +140,10 @@ def run_bash_syntax_check(script_path: Path) -> subprocess.CompletedProcess[str]
 def run_shellcheck_if_installed(
     script_path: Path,
 ) -> subprocess.CompletedProcess[str] | None:
-    """Run shellcheck when available on PATH, otherwise return None."""
+    """Run shellcheck when available on PATH, failing in CI if missing."""
     if shutil.which("shellcheck") is None:
+        if os.environ.get("CI") == "true":
+            raise AssertionError("shellcheck is required when CI=true")
         return None
     return subprocess.run(
         ["shellcheck", str(script_path)],

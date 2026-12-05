@@ -131,6 +131,7 @@ resolve_gcp_project() {
     return 0
   fi
   if [[ "${DRY_RUN}" == "true" ]]; then
+    # shellcheck disable=SC2016
     GCP_PROJECT_ID='${GCP_PROJECT_ID}'
     return 0
   fi

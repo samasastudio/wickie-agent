@@ -15,3 +15,10 @@ Default five canonical triage roles (`needs-triage`, `needs-info`, `ready-for-ag
 ### Domain docs
 
 Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+
+## Navigation
+
+- **Verify**: run `./scripts/check.sh` (unit tests, `bash -n`, `shellcheck`, Terraform `fmt`/`validate`, and public-repo secret hygiene).
+- **Review standards**: see `CODING_STANDARDS.md` during code review.
+- **Contracts**: see `docs/vault-contract.md` (Fresnel layout) and `docs/upstream-contracts.md` (verified Hermes/Vertex/`ob`/Herdr CLI contracts).
+- **Operations**: see `docs/connect-and-operate.md` or run `./scripts/connect-wizard.sh`.

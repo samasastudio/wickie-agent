@@ -404,7 +404,8 @@ snapshot = {
 out_path.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
 PY
 
-  local smoke_id="smoke-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  local smoke_id
+  smoke_id="smoke-$(date -u +%Y%m%dT%H%M%SZ)-$$"
   local smoke_filename="${smoke_id}.md"
   SMOKE_INBOX_PATH="${inbox_dir}/${smoke_filename}"
   SMOKE_SOURCE_PATH="${sources_dir}/${smoke_filename}"

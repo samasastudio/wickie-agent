@@ -318,13 +318,13 @@ class TestTerraformDocsAndValidation(unittest.TestCase):
                 f"{filename} must end with a trailing newline.",
             )
 
-    @unittest.skipUnless(
-        shutil.which("terraform") is not None,
-        "terraform binary is not installed in this environment",
-    )
     def test_terraform_fmt_check_and_validate_pass_when_installed(
         self,
     ) -> None:
+        if shutil.which("terraform") is None:
+            if os.environ.get("CI") == "true":
+                self.fail("terraform binary is required when CI=true")
+            self.skipTest("terraform binary is not installed in this environment")
         fmt_result = subprocess.run(
             ["terraform", "fmt", "-check", "-diff"],
             cwd=TF_DIR,

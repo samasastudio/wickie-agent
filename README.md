@@ -22,7 +22,13 @@ Wickie runs on Hermes Agent with a dedicated `wickie` profile, bounded 2,200-cha
 
 ## Running Tests
 
-The automated test suite depends only on Python 3.13 stdlib and `pyyaml`:
+Run the full local verification suite (unit tests, `bash -n`, `shellcheck`, Terraform `fmt`/`validate`, and secret hygiene):
+
+```bash
+./scripts/check.sh
+```
+
+Or run only the Python `unittest` suite (depends only on Python 3.12+ stdlib and `pyyaml`):
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v

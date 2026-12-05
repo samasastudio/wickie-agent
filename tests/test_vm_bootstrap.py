@@ -71,8 +71,10 @@ def run_bash_syntax_check(script_path: Path) -> subprocess.CompletedProcess[str]
 def run_shellcheck_if_installed(
     script_path: Path,
 ) -> subprocess.CompletedProcess[str] | None:
-    """Run shellcheck when available on PATH, otherwise return None."""
+    """Run shellcheck when available on PATH, failing in CI if missing."""
     if shutil.which("shellcheck") is None:
+        if os.environ.get("CI") == "true":
+            raise AssertionError("shellcheck is required when CI=true")
         return None
     return subprocess.run(
         ["shellcheck", str(script_path)],
@@ -569,6 +571,32 @@ class TestVmBootstrapScript(unittest.TestCase):
         pyproject_path = REPO_ROOT / "pyproject.toml"
         content = pyproject_path.read_text(encoding="utf-8")
         self.assertIn('requires-python = ">=3.12"', content)
+
+
+    def test_bootstrap_uses_exact_obsidian_process_match_and_ci_check_wired(
+        self,
+    ) -> None:
+        bootstrap_text = BOOTSTRAP_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('pgrep -x "[Oo]bsidian"', bootstrap_text)
+        self.assertNotIn("pgrep -f", bootstrap_text)
+
+        check_script = REPO_ROOT / "scripts" / "check.sh"
+        self.assertTrue(check_script.is_file(), "scripts/check.sh must exist")
+        self.assertTrue(
+            os.access(check_script, os.X_OK),
+            "scripts/check.sh must be executable",
+        )
+        bash_res = run_bash_syntax_check(check_script)
+        self.assertEqual(bash_res.returncode, 0, bash_res.stderr)
+        sc_res = run_shellcheck_if_installed(check_script)
+        if sc_res is not None:
+            self.assertEqual(sc_res.returncode, 0, sc_res.stdout + sc_res.stderr)
+
+        ci_workflow = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+        self.assertTrue(ci_workflow.is_file(), ".github/workflows/ci.yml must exist")
+        ci_text = ci_workflow.read_text(encoding="utf-8")
+        self.assertIn('CI: "true"', ci_text)
+        self.assertIn("./scripts/check.sh", ci_text)
 
 
 if __name__ == "__main__":
