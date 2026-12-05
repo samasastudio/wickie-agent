@@ -1,6 +1,25 @@
 # Connecting and Operating Wickie After a Reboot
 
-`wickie-fresnel-vm` stays running on Google Cloud across local computer reboots, and all five `systemd` units (`fresnel-obsidian-sync.service`, `wickie-dashboard.service`, `wickie-enrich.timer`, `wickie-compile.timer`, and `wickie-lint.timer`) restart automatically if the VM ever reboots. After restarting your workstation, follow these steps in order to reconnect.
+`wickie-fresnel-vm` stays running on Google Cloud across local computer reboots, and all five `systemd` units (`fresnel-obsidian-sync.service`, `wickie-dashboard.service`, `wickie-enrich.timer`, `wickie-compile.timer`, and `wickie-lint.timer`) restart automatically if the VM ever reboots. After restarting your workstation, run the interactive connection wizard or use the manual commands below.
+
+## Quick Start: Connection Wizard
+
+For a guided menu with zero copy/paste after a reboot, run:
+
+```bash
+./scripts/connect-wizard.sh
+```
+
+The wizard remembers your VM target and preferred transport (`tailscale` or `iap`) in `.env` and lets you pick from six options in one step:
+
+1. **Hermes Web Dashboard**: starts a background SSH tunnel on `127.0.0.1:9119` (or reuses an existing one) and opens `http://127.0.0.1:9119`.
+2. **Herdr + Wickie TUI**: attaches via `herdr --remote` over Tailscale (or opens `hermes -p wickie` over IAP SSH).
+3. **Dashboard + Herdr (Recommended)**: opens the background dashboard tunnel in your browser and drops you straight into Herdr/Wickie.
+4. **Ovis (Phone / Browser)**: checks or starts Ovis on the VM and prints the `ovis phone` Tailscale URL and QR code.
+5. **On-demand Wickie run**: triggers `enrich`, `compile`, or `lint` immediately via `/usr/local/bin/wickie-trigger.sh`.
+6. **VM Health Check**: verifies all 5 `systemd` units, Private Zone exclusion, and `wickie-lint`.
+
+---
 
 ## 1. Local Startup Check
 

@@ -17,7 +17,7 @@ Wickie runs on Hermes Agent with a dedicated `wickie` profile, bounded 2,200-cha
 - `src/wickie_agent/lint/`: Deterministic Lint CLI for broken `[[wikilinks]]`, unquoted YAML wikilinks, unregistered tags, and stuck Inbox items.
 - `hermes/`: Hermes `wickie` profile configuration, model routing manifest, `SOUL.md`, bounded `MEMORY.md`, local skills, and pinned vendor `obsidian-skills` manifest.
 - `infra/terraform/`: GCP Compute Engine VM (`e2-medium` Ubuntu 24.04 LTS), zero-public-inbound VPC with optional IAP SSH, keyless Service Account, and Secret Manager containers.
-- `scripts/` and `systemd/`: Idempotent VM bootstrap (`bootstrap-vm.sh`), remote trigger (`wickie-trigger.sh`), live smoke harness (`smoke-live.sh`), cutover wizard (`cutover-wizard.sh`), and `systemd` service/timer units.
+- `scripts/` and `systemd/`: Idempotent VM bootstrap (`bootstrap-vm.sh`), remote trigger (`wickie-trigger.sh`), live smoke harness (`smoke-live.sh`), cutover wizard (`cutover-wizard.sh`), post-reboot connection wizard (`connect-wizard.sh`), and `systemd` service/timer units.
 - `vault-starter/`: Minimal non-Git Fresnel starter skeleton and vault contract notes.
 
 ## Running Tests
@@ -48,4 +48,4 @@ The wizard walks through 7 stages with confirmation gates before irreversible ac
 
 ## Connecting and Daily Operations
 
-Once the VM is live, see [docs/connect-and-operate.md](docs/connect-and-operate.md) for the step-by-step post-reboot walkthrough covering the Hermes Web Dashboard SSH tunnel, interactive Herdr and Ovis sessions, on-demand triggers, and health checks.
+Once the VM is live, run `./scripts/connect-wizard.sh` for an interactive post-reboot menu (Web Dashboard tunnel, Herdr/Wickie TUI, Ovis phone/browser access, on-demand triggers, or health checks), or see [docs/connect-and-operate.md](docs/connect-and-operate.md) for the full command reference.
