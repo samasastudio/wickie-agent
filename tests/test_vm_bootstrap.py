@@ -503,6 +503,71 @@ class TestVmBootstrapScript(unittest.TestCase):
                     f"Missing expected dry-run marker: {marker!r}",
                 )
 
+            # Default bootstrap installs timer unit files but does NOT enable unattended timers yet.
+            self.assertIn("systemctl enable --now fresnel-obsidian-sync.service", stdout)
+            self.assertIn("systemctl enable --now wickie-dashboard.service", stdout)
+            self.assertNotIn("systemctl enable --now wickie-enrich.timer", stdout)
+            self.assertNotIn("systemctl enable --now wickie-compile.timer", stdout)
+            self.assertNotIn("systemctl enable --now wickie-lint.timer", stdout)
+
+            # Hermes and Herdr are installed idempotently, and Obsidian secrets are wired without leaking values.
+            self.assertIn("HERMES_INSTALL_CMD", stdout)
+            self.assertIn("HERDR_INSTALL_CMD", stdout)
+            self.assertIn("ob login", stdout)
+            self.assertNotIn("dry-run-wickie-obsidian-password", stdout)
+            self.assertNotIn("dry-run-wickie-obsidian-vault-password", stdout)
+
+    def test_bootstrap_gates_unattended_timers_behind_enable_timers_and_smoke(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            vault_path = Path(tmp_dir) / "fresnel-wiki"
+            env = os.environ.copy()
+            env["FRESNEL_VAULT_PATH"] = str(vault_path)
+            env["GCP_PROJECT_ID"] = "example-fresnel-project"
+
+            result = subprocess.run(
+                [str(BOOTSTRAP_SCRIPT), "--enable-timers", "--dry-run"],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=str(REPO_ROOT),
+                env=env,
+            )
+            self.assertEqual(
+                result.returncode,
+                0,
+                f"bootstrap-vm.sh --enable-timers --dry-run failed: {result.stderr}",
+            )
+
+            stdout = result.stdout
+            smoke_idx = stdout.find("smoke-live.sh")
+            self.assertNotEqual(
+                smoke_idx,
+                -1,
+                "Expected --enable-timers to run smoke-live.sh before enabling timers.",
+            )
+            for timer_unit in (
+                "wickie-enrich.timer",
+                "wickie-compile.timer",
+                "wickie-lint.timer",
+            ):
+                enable_cmd = f"systemctl enable --now {timer_unit}"
+                timer_idx = stdout.find(enable_cmd)
+                self.assertNotEqual(
+                    timer_idx,
+                    -1,
+                    f"Missing expected timer enable command: {enable_cmd!r}",
+                )
+                self.assertLess(
+                    smoke_idx,
+                    timer_idx,
+                    f"smoke-live.sh must run before enabling {timer_unit}",
+                )
+
+    def test_pyproject_supports_ubuntu_2404_python_312(self) -> None:
+        pyproject_path = REPO_ROOT / "pyproject.toml"
+        content = pyproject_path.read_text(encoding="utf-8")
+        self.assertIn('requires-python = ">=3.12"', content)
+
 
 if __name__ == "__main__":
     unittest.main()

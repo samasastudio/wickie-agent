@@ -526,6 +526,51 @@ class TestGuardrailPlugin(unittest.TestCase):
                 res = self._invoke("terminal", args)
                 self.assertEqual(res["action"], "approve")
 
+    def test_allows_non_vault_hermes_tools_and_blocks_unknown_vault_tools(self) -> None:
+        approved_calls = [
+            ("memory_update", {"content": "Remember user prefers concise summaries."}),
+            ("memory", {"action": "read"}),
+            ("web_extract", {"url": "https://example.com/article"}),
+            ("skill_view", {"name": "fresnel-enrichment"}),
+            ("custom_non_vault_tool", {"query": "python 3.12 release notes"}),
+        ]
+        for tool_name, args in approved_calls:
+            with self.subTest(tool=tool_name, expected="approve"):
+                res = self._invoke(tool_name, args)
+                self.assertEqual(res["action"], "approve", msg=res)
+
+        blocked_calls = [
+            ("mystery_writer", {"path": str(self.vault / "todo.md")}),
+            ("mystery_writer", {"target": "wiki/index.md"}),
+            ("mystery_writer", {"file": "$FRESNEL_VAULT_PATH/sources/note.md"}),
+            ("mystery_writer", {"target": "private/diary.md"}),
+            ("memory_update", {"path": str(self.vault / "todo.md"), "content": "x"}),
+        ]
+        for tool_name, args in blocked_calls:
+            with self.subTest(tool=tool_name, args=args, expected="block"):
+                res = self._invoke(tool_name, args)
+                self.assertEqual(res["action"], "block", msg=res)
+
+    def test_blocks_shell_commands_referencing_env_var_or_relative_fresnel_paths_without_cwd(
+        self,
+    ) -> None:
+        blocked_commands = [
+            ("env_var_redirect_todo", {"command": 'echo "hack" > "$FRESNEL_VAULT_PATH/todo.md"'}),
+            ("braced_env_var_rm_source", {"command": 'rm -f "${FRESNEL_VAULT_PATH}/sources/voice-dump.md"'}),
+            ("relative_todo", {"command": "rm -f todo.md"}),
+            ("dot_relative_todo", {"command": "rm -f ./todo.md"}),
+            ("relative_daily", {"command": "rm -rf daily/2026-12-05.md"}),
+            ("relative_canvas", {"command": "rm -f personal-board.canvas"}),
+            ("relative_sources_sed", {"command": 'sed -i "s/a/b/" sources/note.md'}),
+            ("inline_python_todo_no_cwd", {"command": "python3 -c \"open('todo.md', 'w').write('x')\""}),
+            ("env_var_cat_private", {"command": 'cat "$FRESNEL_VAULT_PATH/private/diary.md"'}),
+            ("relative_cat_private", {"command": "cat private/diary.md"}),
+        ]
+        for label, args in blocked_commands:
+            with self.subTest(case=label):
+                res = self._invoke("terminal", args)
+                self.assertEqual(res["action"], "block", msg=res)
+
 
 if __name__ == "__main__":
     unittest.main()

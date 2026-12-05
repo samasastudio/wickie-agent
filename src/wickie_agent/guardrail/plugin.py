@@ -7,18 +7,21 @@ from pathlib import Path
 from typing import Any
 
 from wickie_agent.guardrail.policy import block, evaluate_tool_call
-
-DEFAULT_SETTLE_SECONDS = 300
+from wickie_agent.vault_contract import (
+    DEFAULT_SETTLE_SECONDS,
+    SETTLE_SECONDS_ENV_VAR,
+    VAULT_PATH_ENV_VAR,
+)
 
 
 def _resolve_vault_root(kwargs: dict[str, Any]) -> tuple[Path | None, str | None]:
-    raw_vault = kwargs.get("vault_path") or os.environ.get("FRESNEL_VAULT_PATH", "")
+    raw_vault = kwargs.get("vault_path") or os.environ.get(VAULT_PATH_ENV_VAR, "")
     if not isinstance(raw_vault, str) or not raw_vault.strip():
-        return None, "FRESNEL_VAULT_PATH is not set; blocking fail-closed."
+        return None, f"{VAULT_PATH_ENV_VAR} is not set; blocking fail-closed."
 
     vault_path = Path(raw_vault).expanduser()
     if not vault_path.exists() or not vault_path.is_dir():
-        return None, f"FRESNEL_VAULT_PATH '{raw_vault}' does not exist or is not a directory."
+        return None, f"{VAULT_PATH_ENV_VAR} '{raw_vault}' does not exist or is not a directory."
 
     return vault_path.resolve(), None
 
@@ -26,7 +29,7 @@ def _resolve_vault_root(kwargs: dict[str, Any]) -> tuple[Path | None, str | None
 def _resolve_settle_seconds(kwargs: dict[str, Any]) -> int:
     raw_value = kwargs.get("settle_seconds")
     if raw_value is None:
-        raw_value = os.environ.get("FRESNEL_SETTLE_SECONDS", str(DEFAULT_SETTLE_SECONDS))
+        raw_value = os.environ.get(SETTLE_SECONDS_ENV_VAR, str(DEFAULT_SETTLE_SECONDS))
     return int(raw_value)
 
 

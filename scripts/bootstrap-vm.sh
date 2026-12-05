@@ -10,11 +10,14 @@ FRESNEL_VAULT_PATH="${FRESNEL_VAULT_PATH:-/var/lib/fresnel/fresnel-wiki}"
 HERMES_HOME="${HERMES_HOME:-/var/lib/wickie/.hermes}"
 HERMES_PROFILE="${HERMES_PROFILE:-wickie}"
 GCP_PROJECT_ID="${GCP_PROJECT_ID:-}"
+HERMES_INSTALL_CMD="${HERMES_INSTALL_CMD:-curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash}"
+HERDR_INSTALL_CMD="${HERDR_INSTALL_CMD:-curl -fsSL https://herdr.dev/install.sh | bash}"
 DRY_RUN=false
+ENABLE_TIMERS=false
 
 usage() {
   cat >&2 <<'EOF'
-Usage: bootstrap-vm.sh [--vault <path>] [--project <gcp-project-id>] [--dry-run]
+Usage: bootstrap-vm.sh [--vault <path>] [--project <gcp-project-id>] [--enable-timers] [--dry-run]
 
 Idempotent Ubuntu 24.04 LTS bootstrap for the Wickie GCP Compute Engine VM.
 Fetches runtime secrets from GCP Secret Manager (zero secrets in Git), configures
@@ -22,9 +25,14 @@ obsidian-headless with Private Zone hard-excluded, installs Hermes Agent with th
 wickie profile, wickie-guardrail plugin, Wickie skills, vendor obsidian-skills,
 Herdr/Ovis integration, and systemd services and timers.
 
+By default, unattended timers (wickie-enrich.timer, wickie-compile.timer,
+wickie-lint.timer) are installed but left disabled until scripts/smoke-live.sh
+passes. Run with --enable-timers after live verification to gate and enable them.
+
 Options:
   --vault <path>       Target non-Git Fresnel vault path (default: /var/lib/fresnel/fresnel-wiki)
   --project <id>       GCP project ID for Secret Manager and Vertex AI
+  --enable-timers      Run scripts/smoke-live.sh and enable unattended systemd timers only on success
   --dry-run            Validate invariants and print planned actions without modifying the host
   -h, --help           Show this help text
 EOF
@@ -49,6 +57,10 @@ while [[ $# -gt 0 ]]; do
       fi
       GCP_PROJECT_ID="$2"
       shift 2
+      ;;
+    --enable-timers)
+      ENABLE_TIMERS=true
+      shift
       ;;
     --dry-run)
       DRY_RUN=true
@@ -246,17 +258,42 @@ configure_tailscale() {
 
 configure_obsidian_headless() {
   echo "==> Configuring obsidian-headless for ${FRESNEL_VAULT_NAME} with Private Zone hard-excluded"
+  local handoff_env="/etc/wickie/obsidian-bootstrap.env"
+
   if [[ "${DRY_RUN}" == "true" ]]; then
-    echo "[dry-run] ob sync-setup --vault \"${FRESNEL_VAULT_NAME}\" --path \"${FRESNEL_VAULT_PATH}\" --device-name \"wickie-gce-vm\""
-    echo "[dry-run] ob sync-config --path \"${FRESNEL_VAULT_PATH}\" --excluded-folders \"private\""
+    echo "[dry-run] write mode 0600 Obsidian auth handoff ${handoff_env} (OBSIDIAN_EMAIL, OBSIDIAN_PASSWORD, OBSIDIAN_VAULT_PASSWORD from Secret Manager; never logged)"
+    echo "[dry-run] sudo -u ${WICKIE_USER} ob login --email <from wickie-obsidian-email> --password <from wickie-obsidian-password> (falls back to interactive 2FA using ${handoff_env})"
+    echo "[dry-run] sudo -u ${WICKIE_USER} ob sync-setup --vault \"${FRESNEL_VAULT_NAME}\" --path \"${FRESNEL_VAULT_PATH}\" --device-name \"wickie-gce-vm\" --password <from wickie-obsidian-vault-password>"
+    echo "[dry-run] sudo -u ${WICKIE_USER} ob sync-config --path \"${FRESNEL_VAULT_PATH}\" --excluded-folders \"private\""
     return 0
   fi
 
-  # Credentials come from Secret Manager at runtime; never persisted in Git.
+  # Credentials come from Secret Manager at runtime; never persisted in Git or printed to logs.
   if ! sudo -u "${WICKIE_USER}" ob sync-status --path "${FRESNEL_VAULT_PATH}" >/dev/null 2>&1; then
+    local tmp_handoff
+    tmp_handoff="$(mktemp)"
+    chmod 0600 "${tmp_handoff}"
+    {
+      printf 'OBSIDIAN_EMAIL=%q\n' "${OBSIDIAN_EMAIL}"
+      printf 'OBSIDIAN_PASSWORD=%q\n' "${OBSIDIAN_PASSWORD}"
+      printf 'OBSIDIAN_VAULT_PASSWORD=%q\n' "${OBSIDIAN_VAULT_PASSWORD}"
+    } > "${tmp_handoff}"
+    sudo install -o "${WICKIE_USER}" -g "${WICKIE_USER}" -m 0600 "${tmp_handoff}" "${handoff_env}"
+    rm -f "${tmp_handoff}"
+
+    local login_ok=false
     if [[ -n "${OBSIDIAN_EMAIL}" && -n "${OBSIDIAN_PASSWORD}" ]]; then
-      echo "Note: ensure ob login has been completed for ${OBSIDIAN_EMAIL} before first unattended sync."
+      if sudo -u "${WICKIE_USER}" env \
+        OBSIDIAN_EMAIL="${OBSIDIAN_EMAIL}" \
+        OBSIDIAN_PASSWORD="${OBSIDIAN_PASSWORD}" \
+        ob login --email "${OBSIDIAN_EMAIL}" --password "${OBSIDIAN_PASSWORD}" >/dev/null 2>&1; then
+        login_ok=true
+      else
+        echo "Note: non-interactive ob login did not complete (for example, 2FA is enabled)."
+        echo "      Run 'sudo -u ${WICKIE_USER} bash -lc \"source ${handoff_env} && ob login\"' to complete 2FA, then remove ${handoff_env}."
+      fi
     fi
+
     local setup_args=(
       --vault "${FRESNEL_VAULT_NAME}"
       --path "${FRESNEL_VAULT_PATH}"
@@ -265,7 +302,11 @@ configure_obsidian_headless() {
     if [[ -n "${OBSIDIAN_VAULT_PASSWORD}" ]]; then
       setup_args+=(--password "${OBSIDIAN_VAULT_PASSWORD}")
     fi
-    sudo -u "${WICKIE_USER}" ob sync-setup "${setup_args[@]}"
+
+    if [[ "${login_ok}" == "true" ]]; then
+      sudo -u "${WICKIE_USER}" ob sync-setup "${setup_args[@]}"
+      sudo rm -f "${handoff_env}"
+    fi
   fi
 
   sudo -u "${WICKIE_USER}" ob sync-config \
@@ -281,6 +322,7 @@ install_hermes_and_wickie_profile() {
   local vendor_manifest="${REPO_ROOT}/hermes/vendor-skills.json"
 
   if [[ "${DRY_RUN}" == "true" ]]; then
+    echo "[dry-run] ensure hermes binary is installed idempotently via HERMES_INSTALL_CMD"
     echo "[dry-run] install wickie-agent Python package (Lint CLI + wickie-guardrail)"
     echo "[dry-run] install /usr/local/bin/wickie-trigger.sh from ${REPO_ROOT}/scripts/wickie-trigger.sh"
     echo "[dry-run] sync ${REPO_ROOT}/hermes/profile/ -> ${profile_dst}/ (preserving existing memories/MEMORY.md)"
@@ -288,6 +330,10 @@ install_hermes_and_wickie_profile() {
     echo "[dry-run] install local Wickie skills from ${REPO_ROOT}/hermes/skills/ -> ${skills_dst}/"
     echo "[dry-run] install vendor obsidianmd/obsidian-skills from ${vendor_manifest} -> ${skills_dst}/"
     return 0
+  fi
+
+  if ! command -v hermes >/dev/null 2>&1; then
+    sudo -u "${WICKIE_USER}" env HERMES_HOME="${HERMES_HOME}" bash -lc "${HERMES_INSTALL_CMD}"
   fi
 
   sudo python3 -m pip install --break-system-packages --no-deps --editable "${REPO_ROOT}"
@@ -341,19 +387,20 @@ PY
 }
 
 configure_herdr_integration() {
-  echo "==> Wiring Herdr / Ovis PTY integration for Hermes"
+  echo "==> Installing Herdr if absent and wiring Herdr / Ovis PTY integration for Hermes"
   if [[ "${DRY_RUN}" == "true" ]]; then
+    echo "[dry-run] ensure herdr binary is installed idempotently via HERDR_INSTALL_CMD"
     echo "[dry-run] herdr integration install hermes"
     return 0
   fi
 
-  if command -v herdr >/dev/null 2>&1; then
-    sudo -u "${WICKIE_USER}" env HERMES_HOME="${HERMES_HOME}" \
-      FRESNEL_VAULT_PATH="${FRESNEL_VAULT_PATH}" \
-      herdr integration install hermes
-  else
-    echo "Warning: herdr binary not found on PATH; install Herdr and re-run 'herdr integration install hermes'." >&2
+  if ! command -v herdr >/dev/null 2>&1; then
+    sudo -u "${WICKIE_USER}" bash -lc "${HERDR_INSTALL_CMD}"
   fi
+
+  sudo -u "${WICKIE_USER}" env HERMES_HOME="${HERMES_HOME}" \
+    FRESNEL_VAULT_PATH="${FRESNEL_VAULT_PATH}" \
+    herdr integration install hermes
 }
 
 write_runtime_env_file() {
@@ -380,7 +427,7 @@ write_runtime_env_file() {
 }
 
 install_systemd_units() {
-  echo "==> Installing and enabling systemd units and timers"
+  echo "==> Installing systemd units and timers (enabling always-on services only)"
   local unit_files=(
     fresnel-obsidian-sync.service
     wickie-dashboard.service
@@ -399,13 +446,42 @@ install_systemd_units() {
   run_cmd sudo systemctl daemon-reload
   run_cmd sudo systemctl enable --now fresnel-obsidian-sync.service
   run_cmd sudo systemctl enable --now wickie-dashboard.service
+
+  echo "Note: unattended timers (wickie-enrich.timer, wickie-compile.timer, wickie-lint.timer) are installed but NOT enabled yet."
+  echo "      Run '${REPO_ROOT}/scripts/bootstrap-vm.sh --enable-timers' after scripts/smoke-live.sh succeeds."
+}
+
+enable_unattended_timers() {
+  echo "==> Verifying live smoke check before enabling unattended systemd timers"
+  local smoke_script="${REPO_ROOT}/scripts/smoke-live.sh"
+
+  if [[ "${DRY_RUN}" == "true" ]]; then
+    echo "[dry-run] sudo -u ${WICKIE_USER} env FRESNEL_VAULT_PATH=\"${FRESNEL_VAULT_PATH}\" HERMES_HOME=\"${HERMES_HOME}\" \"${smoke_script}\""
+  else
+    if [[ ! -x "${smoke_script}" ]]; then
+      echo "Error: smoke script not found or not executable at ${smoke_script}." >&2
+      exit 1
+    fi
+    sudo -u "${WICKIE_USER}" env \
+      FRESNEL_VAULT_PATH="${FRESNEL_VAULT_PATH}" \
+      HERMES_HOME="${HERMES_HOME}" \
+      "${smoke_script}"
+  fi
+
+  run_cmd sudo systemctl daemon-reload
   run_cmd sudo systemctl enable --now wickie-enrich.timer
   run_cmd sudo systemctl enable --now wickie-compile.timer
   run_cmd sudo systemctl enable --now wickie-lint.timer
+  echo "Unattended Wickie systemd timers enabled."
 }
 
 main() {
   assert_vault_outside_git
+  if [[ "${ENABLE_TIMERS}" == "true" ]]; then
+    enable_unattended_timers
+    return 0
+  fi
+
   assert_single_sync_client
   resolve_gcp_project
   fetch_runtime_secrets

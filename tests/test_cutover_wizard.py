@@ -194,6 +194,7 @@ class TestCutoverWizardStagesAndGates(unittest.TestCase):
         )
 
         # Stage 5: VM bootstrap + interactive obsidian-headless login & private exclusion.
+        self.assertIn('VM_REPO_DIR="${VM_REPO_DIR:-/opt/wickie-agent}"', wizard_body)
         self.assertIn("scripts/bootstrap-vm.sh", wizard_body)
         self.assertIn("ob login", wizard_body)
         self.assertIn("ob sync-setup", wizard_body)
@@ -206,8 +207,14 @@ class TestCutoverWizardStagesAndGates(unittest.TestCase):
         self.assertIn("herdr integration install hermes", wizard_body)
         self.assertIn("127.0.0.1:9119", wizard_body)
 
-        # Stage 7: Ticket 06 live smoke harness.
+        # Stage 7: Ticket 06 live smoke harness followed by gated timer enablement.
         self.assertIn("scripts/smoke-live.sh", wizard_body)
+        self.assertIn("bootstrap-vm.sh --enable-timers", wizard_body)
+        self.assertGreaterEqual(
+            wizard_body.count("${VM_REPO_DIR}"),
+            3,
+            "VM_REPO_DIR must be used consistently across Stage 5 and Stage 7.",
+        )
 
         # UX & safety gates: URL opening and confirm gates before irreversible actions.
         self.assertGreaterEqual(
