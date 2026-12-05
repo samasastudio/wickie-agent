@@ -4,9 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A documented Fresnel starter skeleton defines the Inbox, Sources, Wikispace, Tag Registry, Changelog, and Private Zone sync-exclusion contract using Obsidian-first conventions, explicitly naming `fresnel-wiki` as the live non-Git Obsidian Sync vault kept outside the `wickie-agent` Git repository.
-- [ ] Running the deterministic Lint CLI against a clean Fresnel vault fixture exits with code 0 and reports zero findings.
-- [ ] The Lint CLI detects broken `[[wikilinks]]`, unquoted wikilinks inside YAML Properties, tags missing from the Tag Registry, and Inbox items older than a configurable threshold, exiting non-zero with structured findings.
-- [ ] Automated black-box tests invoke the Lint CLI directly against temporary Fresnel vault fixtures on disk without mocking filesystem primitives.
+- [x] A documented Fresnel starter skeleton defines the Inbox, Sources, Wikispace, Tag Registry, Changelog, and Private Zone sync-exclusion contract using Obsidian-first conventions, explicitly naming `fresnel-wiki` as the live non-Git Obsidian Sync vault kept outside the `wickie-agent` Git repository.
+- [x] Running the deterministic Lint CLI against a clean Fresnel vault fixture exits with code 0 and reports zero findings.
+- [x] The Lint CLI detects broken `[[wikilinks]]`, unquoted wikilinks inside YAML Properties, tags missing from the Tag Registry, and Inbox items older than a configurable threshold, exiting non-zero with structured findings.
+- [x] Automated black-box tests invoke the Lint CLI directly against temporary Fresnel vault fixtures on disk without mocking filesystem primitives.
+
+## Comments
+
+- Resolved on integration branch `feat/fresnel-v1` (merged in `dda8b91`, refined in code-review pass `7de0a21`). Verified via `PYTHONPATH=src python3 -m unittest discover -s tests -v` (all black-box Lint CLI tests passing).

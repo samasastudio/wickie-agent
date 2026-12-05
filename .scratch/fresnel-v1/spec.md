@@ -1,6 +1,6 @@
 # Fresnel v1: Self-Tending Obsidian LLM Wiki on Google Cloud
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 
