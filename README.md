@@ -45,3 +45,7 @@ The wizard walks through 7 stages with confirmation gates before irreversible ac
 5. Run `scripts/bootstrap-vm.sh` on the VM, complete interactive `ob login` and `ob sync-setup` for `fresnel-wiki`, and verify `private` folder exclusion.
 6. Verify Tailscale connectivity, Herdr/Ovis pairing (`herdr integration install hermes`), and the localhost Web Dashboard (`127.0.0.1:9119`).
 7. Launch `scripts/smoke-live.sh` on the VM (behind a confirmation gate).
+
+## Connecting and Daily Operations
+
+Once the VM is live, see [docs/connect-and-operate.md](docs/connect-and-operate.md) for the step-by-step post-reboot walkthrough covering the Hermes Web Dashboard SSH tunnel, interactive Herdr and Ovis sessions, on-demand triggers, and health checks.
