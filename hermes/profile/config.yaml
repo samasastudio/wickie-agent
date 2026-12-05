@@ -1,0 +1,79 @@
+# Hermes Agent profile configuration for Wickie, the sole autonomous curator for Fresnel.
+
+profile:
+  name: wickie
+  soul_file: SOUL.md
+  routing_file: routing.yaml
+  hermes_home_default: /var/lib/wickie/.hermes
+
+vault:
+  name: fresnel-wiki
+  env_var: FRESNEL_VAULT_PATH
+  default_path: /var/lib/fresnel/fresnel-wiki
+  settle_seconds_env: FRESNEL_SETTLE_SECONDS
+  settle_seconds_default: 300
+  excluded_folders:
+    - private
+
+model:
+  provider: vertex
+  default: gemini-4-neon
+
+vertex:
+  region: global
+  auth_mode: adc
+  project_id_env: GCP_PROJECT_ID
+  endpoint: https://aiplatform.googleapis.com/v1/projects/${GCP_PROJECT_ID}/locations/global/endpoints/openapi
+
+memory:
+  enabled: true
+  memory_char_limit: 2200
+  file: memories/MEMORY.md
+
+checkpoints:
+  enabled: true
+  backend: shadow-git
+  rollback_command: /rollback
+  store_path: ${HERMES_HOME}/profiles/wickie/checkpoints/store
+
+web_search:
+  enabled: true
+  keyless_fallback: true
+  providers:
+    - exa
+    - parallel
+    - firecrawl
+  optional_api_key_env: EXA_API_KEY
+  extractor: defuddle
+
+skills:
+  vendor_manifest: ../vendor-skills.json
+  local_dir: ../skills
+  enabled:
+    - fresnel-enrichment
+    - fresnel-compilation
+    - fresnel-lint
+    - fresnel-query
+    - obsidian-markdown
+    - obsidian-bases
+    - json-canvas
+    - obsidian-headless
+    - defuddle
+
+plugins:
+  - name: wickie-guardrail
+    enabled: true
+    manifest: src/wickie_agent/guardrail/plugin.yaml
+    entrypoint: wickie_agent.guardrail.plugin:register
+    hooks:
+      - pre_tool_call
+
+dashboard:
+  enabled: true
+  bind_host: 127.0.0.1
+  port: 9119
+
+herdr:
+  integration_command: herdr integration install hermes
+  profile: wickie
+  shared_vault_env: FRESNEL_VAULT_PATH
