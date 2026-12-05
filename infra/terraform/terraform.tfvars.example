@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars (gitignored) and fill in your GCP project ID.
+# Never put Secret Manager secret values in tfvars or Git; populate secret
+# versions separately via the cutover wizard or `gcloud secrets versions add`.
+
+project_id = "your-gcp-project-id"
+region     = "us-central1"
+zone       = "us-central1-a"
+
+# Baseline sizing: e2-medium (2 vCPU, 4 GB RAM).
+# Scale up to "e2-standard-2" (8 GB RAM) if Fresnel outgrows ~100 to 300 notes
+# with local hybrid search (tobi/qmd) or concurrent Hermes profiles / HTML builds.
+machine_type = "e2-medium"
+
+# Optional IAP-only SSH access (35.235.240.0/20). Set false if using Tailscale only.
+enable_iap_ssh = true
