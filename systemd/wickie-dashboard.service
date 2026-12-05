@@ -1,0 +1,20 @@
+[Unit]
+Description=Hermes Agent Web Dashboard for Wickie (localhost only, reachable over Tailscale)
+After=network-online.target fresnel-obsidian-sync.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wickie
+Group=wickie
+Environment=HERMES_HOME=/var/lib/wickie/.hermes
+Environment=FRESNEL_VAULT_PATH=/var/lib/fresnel/fresnel-wiki
+EnvironmentFile=-/etc/wickie/wickie.env
+WorkingDirectory=/var/lib/wickie
+ExecStart=/usr/bin/env hermes dashboard --profile wickie --host 127.0.0.1 --port 9119
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

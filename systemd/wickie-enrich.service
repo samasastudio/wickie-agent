@@ -1,0 +1,16 @@
+[Unit]
+Description=Wickie Fresnel Enrichment Pass (Inbox triage to Sources)
+After=network-online.target fresnel-obsidian-sync.service
+Wants=fresnel-obsidian-sync.service
+
+[Service]
+Type=oneshot
+User=wickie
+Group=wickie
+Environment=HERMES_HOME=/var/lib/wickie/.hermes
+Environment=FRESNEL_VAULT_PATH=/var/lib/fresnel/fresnel-wiki
+Environment=FRESNEL_SETTLE_SECONDS=300
+EnvironmentFile=-/etc/wickie/wickie.env
+WorkingDirectory=/var/lib/wickie
+ExecStart=/usr/local/bin/wickie-trigger.sh enrich --vault /var/lib/fresnel/fresnel-wiki
+NoNewPrivileges=true

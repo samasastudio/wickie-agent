@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Wickie Fresnel Enrichment every 90 minutes
+
+[Timer]
+OnBootSec=10m
+OnUnitActiveSec=90m
+RandomizedDelaySec=5m
+Persistent=true
+Unit=wickie-enrich.service
+
+[Install]
+WantedBy=timers.target

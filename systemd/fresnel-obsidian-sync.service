@@ -1,0 +1,21 @@
+[Unit]
+Description=Continuous Obsidian Headless Sync for Fresnel (fresnel-wiki)
+Documentation=https://help.obsidian.md/headless
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wickie
+Group=wickie
+Environment=FRESNEL_VAULT_PATH=/var/lib/fresnel/fresnel-wiki
+EnvironmentFile=-/etc/wickie/wickie.env
+WorkingDirectory=/var/lib/fresnel
+ExecStartPre=/usr/bin/env ob sync-config --path ${FRESNEL_VAULT_PATH} --excluded-folders "private"
+ExecStart=/usr/bin/env ob sync --path ${FRESNEL_VAULT_PATH} --continuous
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

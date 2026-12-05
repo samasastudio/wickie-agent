@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Wickie Fresnel Compilation nightly
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=10m
+Persistent=true
+Unit=wickie-compile.service
+
+[Install]
+WantedBy=timers.target

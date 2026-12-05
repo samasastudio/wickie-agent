@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Wickie Fresnel Paired Lint weekly
+
+[Timer]
+OnCalendar=Sun *-*-* 03:30:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=wickie-lint.service
+
+[Install]
+WantedBy=timers.target
