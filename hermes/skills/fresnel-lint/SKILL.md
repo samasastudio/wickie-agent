@@ -51,6 +51,7 @@ Review `wiki/` and recent `sources/` for higher-order health issues:
 - **Contradictions**: Flag conflicting claims across Wiki Pages and reconcile them against the underlying Sources.
 - **Staleness**: Identify outdated Wiki Pages whose cited Sources have been superseded.
 - **Orphan Wiki Pages**: Connect isolated Wiki Pages into the graph via `[[wikilinks]]` and `wiki/index.md`.
+- **Narrative and visual clarity**: Flag Wiki Pages that read like dense jargon-heavy engineering logs, duplicate raw Source traces verbatim, run long without white-space breaks, or miss an obvious visual anchor (Mermaid diagram or SVG schematic), and nominate them for refactoring on the next Compilation pass.
 - **Emerging reorganizations and visualizations**: Refresh `.canvas` boards, `.base` views, and bespoke `.html` visualizations inside `wiki/` when clusters shift.
 
 ## Step 3: Record Results

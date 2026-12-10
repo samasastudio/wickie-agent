@@ -192,6 +192,8 @@ class TestHermesProfileConfig(unittest.TestCase):
             "Lint",
             "Tag Registry",
             "Changelog",
+            "Writing Craft and Visual Storytelling",
+            "Works in Progress",
         ):
             self.assertIn(term, soul_text, f"Expected glossary term {term!r} in SOUL.md")
 
@@ -322,11 +324,36 @@ class TestWickieSkills(unittest.TestCase):
             "Thought Constellation",
             "tags.md",
             "log.md",
+            "4-Beat Narrative Arc",
+            "mermaid",
+            "wiki/assets/",
+            "references/editorial-craft.md",
+            "Word-Salad Kill List",
         ):
             self.assertIn(
                 required_phrase,
                 body,
                 f"Expected {required_phrase!r} in fresnel-compilation/SKILL.md",
+            )
+
+        editorial_ref = SKILLS_DIR / "fresnel-compilation" / "references" / "editorial-craft.md"
+        self.assertTrue(editorial_ref.is_file(), f"Missing {editorial_ref}")
+        editorial_text = editorial_ref.read_text(encoding="utf-8")
+        self.assertNotIn("\u2014", editorial_text, "Em-dash found in editorial-craft.md")
+        self.assertNotIn("\u2013", editorial_text, "En-dash found in editorial-craft.md")
+        for ref_marker in (
+            "Works in Progress",
+            "Dev.to",
+            "Medium",
+            "Before",
+            "After",
+            "wiki/assets/",
+            "[!example]-",
+        ):
+            self.assertIn(
+                ref_marker,
+                editorial_text,
+                f"Expected {ref_marker!r} in editorial-craft.md",
             )
 
     def test_lint_skill_binds_deterministic_lint_cli_and_semantic_review(
@@ -371,7 +398,7 @@ class TestWickieSkills(unittest.TestCase):
             )
 
         body_lower = body.lower()
-        for semantic_term in ("contradictions", "staleness", "orphan"):
+        for semantic_term in ("contradictions", "staleness", "orphan", "narrative and visual clarity"):
             self.assertIn(
                 semantic_term,
                 body_lower,
