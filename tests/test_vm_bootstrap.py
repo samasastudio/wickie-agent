@@ -215,6 +215,127 @@ class TestWickieTriggerScript(unittest.TestCase):
         self.assertEqual(env_result.returncode, 0, env_result.stderr)
         self.assertIn("/var/lib/fresnel/fresnel-wiki", env_result.stdout)
 
+    def test_trigger_preflight_skips_idle_enrich_and_compile_unless_forced(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            vault_path = tmp_path / "fresnel-wiki"
+            (vault_path / "inbox").mkdir(parents=True)
+            (vault_path / "sources").mkdir(parents=True)
+            (vault_path / "wiki").mkdir(parents=True)
+
+            fake_bin = tmp_path / "bin"
+            fake_bin.mkdir()
+            calls_log = tmp_path / "hermes-calls.log"
+            fake_hermes = fake_bin / "hermes"
+            fake_hermes.write_text(
+                f"#!/usr/bin/env bash\necho \"$*\" >> {calls_log}\n",
+                encoding="utf-8",
+            )
+            fake_hermes.chmod(0o755)
+
+            stamp_path = tmp_path / "runtime" / "last-compile.stamp"
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+            env["FRESNEL_VAULT_PATH"] = str(vault_path)
+            env["FRESNEL_SETTLE_SECONDS"] = "300"
+            env["WICKIE_COMPILE_STAMP"] = str(stamp_path)
+
+            # 1. Empty inbox skips enrich without invoking hermes.
+            res = subprocess.run(
+                [str(TRIGGER_SCRIPT), "enrich", "--vault", str(vault_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=str(REPO_ROOT),
+                env=env,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("skipping enrich", res.stdout)
+            self.assertFalse(calls_log.exists())
+
+            # 2. Freshly modified inbox file (unsettled) also skips enrich.
+            note = vault_path / "inbox" / "fresh.md"
+            note.write_text("hello", encoding="utf-8")
+            res = subprocess.run(
+                [str(TRIGGER_SCRIPT), "enrich", "--vault", str(vault_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=str(REPO_ROOT),
+                env=env,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("skipping enrich", res.stdout)
+            self.assertFalse(calls_log.exists())
+
+            # 3. Settled inbox file (mtime > 300s ago) invokes hermes.
+            old_ts = note.stat().st_mtime - 600
+            os.utime(note, (old_ts, old_ts))
+            res = subprocess.run(
+                [str(TRIGGER_SCRIPT), "enrich", "--vault", str(vault_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=str(REPO_ROOT),
+                env=env,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(calls_log.exists())
+            self.assertEqual(len(calls_log.read_text(encoding="utf-8").splitlines()), 1)
+
+            # 4. Empty sources skips compile; adding a source runs compile and writes stamp.
+            res = subprocess.run(
+                [str(TRIGGER_SCRIPT), "compile", "--vault", str(vault_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=str(REPO_ROOT),
+                env=env,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("skipping compile", res.stdout)
+            self.assertEqual(len(calls_log.read_text(encoding="utf-8").splitlines()), 1)
+
+            src = vault_path / "sources" / "settled.md"
+            src.write_text("source content", encoding="utf-8")
+            res = subprocess.run(
+                [str(TRIGGER_SCRIPT), "compile", "--vault", str(vault_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=str(REPO_ROOT),
+                env=env,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(stamp_path.is_file())
+            self.assertEqual(len(calls_log.read_text(encoding="utf-8").splitlines()), 2)
+
+            # 5. Immediate re-run of compile with no newer sources skips; --force bypasses gate.
+            res = subprocess.run(
+                [str(TRIGGER_SCRIPT), "compile", "--vault", str(vault_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=str(REPO_ROOT),
+                env=env,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("skipping compile", res.stdout)
+            self.assertEqual(len(calls_log.read_text(encoding="utf-8").splitlines()), 2)
+
+            res = subprocess.run(
+                [str(TRIGGER_SCRIPT), "compile", "--vault", str(vault_path), "--force"],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=str(REPO_ROOT),
+                env=env,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(len(calls_log.read_text(encoding="utf-8").splitlines()), 3)
+
 
 class TestSystemdUnitsAndTimers(unittest.TestCase):
     """Verify systemd service and timer definitions for Fresnel and Wickie."""

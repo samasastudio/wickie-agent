@@ -110,7 +110,7 @@ class TestTerraformVariablesAndProviders(unittest.TestCase):
             variables_hcl,
             r'variable\s+"machine_type"\s*\{',
         )
-        self.assertIn('default     = "e2-medium"', machine_type_block)
+        self.assertIn('default     = "e2-small"', machine_type_block)
         self.assertIn("e2-standard-2", machine_type_block)
 
         boot_image_block = extract_hcl_block(
@@ -126,7 +126,7 @@ class TestTerraformVariablesAndProviders(unittest.TestCase):
         self.assertIn("type        = bool", iap_block)
 
         self.assertIn("project_id", tfvars_example)
-        self.assertIn('machine_type = "e2-medium"', tfvars_example)
+        self.assertIn('machine_type = "e2-small"', tfvars_example)
 
 
 class TestComputeInstanceAndFirewallPosture(unittest.TestCase):
@@ -279,7 +279,7 @@ class TestTerraformDocsAndValidation(unittest.TestCase):
     ) -> None:
         readme = read_tf_file("README.md")
 
-        self.assertIn("e2-medium", readme)
+        self.assertIn("e2-small", readme)
         self.assertIn("e2-standard-2", readme)
         self.assertIn("8 GB", readme)
         self.assertIn("tobi/qmd", readme)

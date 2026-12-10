@@ -270,15 +270,15 @@ fi
 # ── Stage 2: Terraform variables and terraform.tfvars ─────────────────────
 stage "Terraform variables and terraform.tfvars"
 say "Configure infra/terraform/terraform.tfvars for the persistent Wickie Compute Engine VM."
-note "Start on e2-medium (2 vCPU, 4 GB RAM). Scale up to e2-standard-2 (8 GB RAM) if Fresnel outgrows ~100 to 300 notes."
+note "Start on e2-small (2 vCPU, 2 GB RAM). Scale up to e2-medium (4 GB RAM) or e2-standard-2 (8 GB RAM) if Fresnel outgrows ~100 to 300 notes."
 ask GCP_REGION "GCP region [us-central1]:"
 GCP_REGION="${GCP_REGION:-us-central1}"
 ask GCP_ZONE "GCP zone [us-central1-a]:"
 GCP_ZONE="${GCP_ZONE:-us-central1-a}"
 ask VM_NAME "VM name [wickie-fresnel-vm]:"
 VM_NAME="${VM_NAME:-wickie-fresnel-vm}"
-ask VM_MACHINE_TYPE "Machine type [e2-medium]:"
-VM_MACHINE_TYPE="${VM_MACHINE_TYPE:-e2-medium}"
+ask VM_MACHINE_TYPE "Machine type [e2-small]:"
+VM_MACHINE_TYPE="${VM_MACHINE_TYPE:-e2-small}"
 
 write_env GCP_REGION "$GCP_REGION"
 write_env GCP_ZONE "$GCP_ZONE"

@@ -22,9 +22,9 @@ variable "vm_name" {
 }
 
 variable "machine_type" {
-  description = "Compute Engine machine type. Start on e2-medium (2 vCPU, 4 GB RAM). Scale up to e2-standard-2 (8 GB RAM) if Fresnel outgrows roughly 100 to 300 notes with local hybrid search (tobi/qmd) or concurrent Hermes profiles and heavy HTML visualization builds cause memory pressure."
+  description = "Compute Engine machine type. Start on e2-small (2 vCPU, 2 GB RAM, paired with swap for burst headroom). Scale up to e2-medium (4 GB RAM) or e2-standard-2 (8 GB RAM) if Fresnel outgrows roughly 100 to 300 notes with local hybrid search (tobi/qmd) or concurrent Hermes profiles and heavy HTML visualization builds cause memory pressure."
   type        = string
-  default     = "e2-medium"
+  default     = "e2-small"
 }
 
 variable "boot_image" {
