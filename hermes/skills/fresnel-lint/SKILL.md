@@ -18,9 +18,9 @@ dependencies:
 
 Run this skill weekly (or on demand) to pair the deterministic Lint CLI with a deep semantic review of Fresnel.
 
-## Step 1: Run the Deterministic Lint CLI
+## Step 1: Obtain the Deterministic Lint CLI Report
 
-Execute the deterministic Lint CLI against `$FRESNEL_VAULT_PATH` (default `/var/lib/fresnel/fresnel-wiki`):
+If the triggering prompt already supplies a deterministic Lint CLI JSON report or report file path from this run, use it directly without re-running the CLI. Otherwise, execute the deterministic Lint CLI against `$FRESNEL_VAULT_PATH` (default `/var/lib/fresnel/fresnel-wiki`):
 
 ```bash
 python3 -m wickie_agent.lint "$FRESNEL_VAULT_PATH" --inbox-max-age-hours 24 --format json

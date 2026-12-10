@@ -2,6 +2,35 @@
 
 `wickie-fresnel-vm` stays running on Google Cloud across local computer reboots, and all five `systemd` units (`fresnel-obsidian-sync.service`, `wickie-dashboard.service`, `wickie-enrich.timer`, `wickie-compile.timer`, and `wickie-lint.timer`) restart automatically if the VM ever reboots. After restarting your workstation, run the interactive connection wizard or use the manual commands below.
 
+## Quick Start: Daily `wickie` CLI Shortcut (Fastest)
+
+For one-word check-ins without stepping through the interactive wizard, configure SSH multiplexing in `~/.ssh/config` (with `mkdir -p ~/.ssh/sockets && chmod 700 ~/.ssh/sockets`):
+
+```sshconfig
+Host wickie
+  HostName wickie-fresnel-vm
+  User wickie
+  ControlMaster auto
+  ControlPath ~/.ssh/sockets/%r@%h-%p
+  ControlPersist 12h
+  ServerAliveInterval 60
+  ServerAliveCountMax 3
+  ConnectTimeout 10
+  LocalForward 127.0.0.1:9119 127.0.0.1:9119
+```
+
+Pair that with an executable wrapper at `~/.local/bin/wickie` (on `PATH`, so it works across shells and survives environments that regenerate `~/.bash_aliases` on startup):
+
+- `wickie` — opens the interactive Hermes TUI (`hermes -p wickie`) and forwards the Web Dashboard on `127.0.0.1:9119` automatically via the multiplexed connection.
+- `wickie checkin [focus]` — runs a concise 3-part check-in briefing (`log.md` tail, `inbox/` status, and open threads) using `fresnel-query` on `google/gemini-4-neon`.
+- `wickie "<question>"` (or `wickie ask "<question>"`) — runs a one-shot Vertex query using `fresnel-query` on `google/gemini-4-neon` without opening the TUI.
+- `wickie dash` — starts or verifies the background SSH tunnel to `http://127.0.0.1:9119`.
+- `wickie check` — runs the 5-unit `systemd`, Private Zone, and `wickie-lint` health check.
+- `wickie enrich | compile | lint` — triggers `/usr/local/bin/wickie-trigger.sh <workflow>` immediately.
+- `wickie ssh [cmd...]` / `wickie close` / `wickie help` — raw VM shell, close the `ControlMaster` socket, or print local file locations.
+
+If Tailscale SSH prompts for an extra browser check (`# Tailscale SSH requires an additional check`), changing the Tailscale Admin Console SSH ACL rule for `wickie-fresnel-vm` from `"action": "check"` to `"action": "accept"` for your own account removes that prompt.
+
 ## Quick Start: Connection Wizard
 
 For a guided menu with zero copy/paste after a reboot, run:

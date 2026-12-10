@@ -18,7 +18,7 @@ Run this skill nightly (or on demand) to synthesize accumulated Sources from `so
 ## Preconditions
 
 1. Locate Fresnel at `$FRESNEL_VAULT_PATH` (default `/var/lib/fresnel/fresnel-wiki`).
-2. Read `tags.md`, recent entries in `log.md`, newly enriched files in `sources/`, and existing Wiki Pages in `wiki/`.
+2. Load context hierarchically to avoid context flooding: read `tags.md`, the recent tail of `log.md`, `wiki/index.md`, and newly enriched files in `sources/` first, then selectively load only the existing Wiki Pages in `wiki/` that share tags, links, or themes with those new Sources.
 3. Treat `sources/` and all Protected Artifacts outside `wiki/` as read-only during Compilation.
 
 ## Workflow

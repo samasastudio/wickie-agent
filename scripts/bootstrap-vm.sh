@@ -121,6 +121,10 @@ assert_single_sync_client() {
   if command -v obsidian >/dev/null 2>&1 \
     || [[ -d "/Applications/Obsidian.app" ]] \
     || pgrep -x "[Oo]bsidian" >/dev/null 2>&1; then
+    if [[ "${DRY_RUN}" == "true" ]]; then
+      echo "[dry-run] warning: Obsidian Desktop detected on this host; live bootstrap would refuse to configure obsidian-headless alongside Obsidian Desktop Sync." >&2
+      return 0
+    fi
     echo "Error: Obsidian Desktop detected on this machine. Enforcing single-client-per-device rule; refusing to configure obsidian-headless alongside Obsidian Desktop Sync." >&2
     exit 1
   fi
@@ -326,7 +330,7 @@ install_hermes_and_wickie_profile() {
     echo "[dry-run] ensure hermes binary is installed idempotently via HERMES_INSTALL_CMD"
     echo "[dry-run] install wickie-agent Python package (Lint CLI + wickie-guardrail)"
     echo "[dry-run] install /usr/local/bin/wickie-trigger.sh from ${REPO_ROOT}/scripts/wickie-trigger.sh"
-    echo "[dry-run] sync ${REPO_ROOT}/hermes/profile/ -> ${profile_dst}/ (preserving existing memories/MEMORY.md)"
+    echo "[dry-run] sync ${REPO_ROOT}/hermes/profile/ -> ${profile_dst}/ (preserving existing memories/ and config.yaml)"
     echo "[dry-run] install wickie-guardrail plugin -> ${plugin_dst}/"
     echo "[dry-run] install local Wickie skills from ${REPO_ROOT}/hermes/skills/ -> ${skills_dst}/"
     echo "[dry-run] install vendor obsidianmd/obsidian-skills from ${vendor_manifest} -> ${skills_dst}/"
@@ -355,8 +359,15 @@ install_hermes_and_wickie_profile() {
     "${skills_dst}"
 
   sudo rsync -a --chown="${WICKIE_USER}:${WICKIE_USER}" \
-    --exclude="memories/MEMORY.md" \
+    --exclude="memories/" \
+    --exclude="config.yaml" \
     "${REPO_ROOT}/hermes/profile/" "${profile_dst}/"
+
+  if [[ ! -f "${profile_dst}/config.yaml" ]]; then
+    sudo install -o "${WICKIE_USER}" -g "${WICKIE_USER}" -m 0600 \
+      "${REPO_ROOT}/hermes/profile/config.yaml" \
+      "${profile_dst}/config.yaml"
+  fi
 
   if [[ ! -f "${profile_dst}/memories/MEMORY.md" ]]; then
     sudo install -o "${WICKIE_USER}" -g "${WICKIE_USER}" -m 0640 \

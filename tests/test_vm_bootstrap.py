@@ -579,6 +579,9 @@ class TestVmBootstrapScript(unittest.TestCase):
         bootstrap_text = BOOTSTRAP_SCRIPT.read_text(encoding="utf-8")
         self.assertIn('pgrep -x "[Oo]bsidian"', bootstrap_text)
         self.assertNotIn("pgrep -f", bootstrap_text)
+        self.assertIn('--exclude="memories/"', bootstrap_text)
+        self.assertIn('--exclude="config.yaml"', bootstrap_text)
+        self.assertIn('if [[ ! -f "${profile_dst}/memories/MEMORY.md" ]]; then', bootstrap_text)
 
         check_script = REPO_ROOT / "scripts" / "check.sh"
         self.assertTrue(check_script.is_file(), "scripts/check.sh must exist")

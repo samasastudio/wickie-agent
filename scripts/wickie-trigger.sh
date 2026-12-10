@@ -145,13 +145,17 @@ if [[ ! -d "${VAULT_PATH}" ]]; then
 fi
 
 LINT_CLI_STATUS=0
+LINT_REPORT_FILE=""
 if [[ "${ACTION}" == "lint" ]]; then
+  LINT_REPORT_FILE="$(mktemp "${TMPDIR:-/tmp}/wickie-lint-report.XXXXXX.json")"
+  trap 'rm -f "${LINT_REPORT_FILE}"' EXIT
   echo "Running deterministic Lint CLI against ${VAULT_PATH}..."
   if ! PYTHONPATH="${REPO_ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}" \
-    python3 -m wickie_agent.lint "${VAULT_PATH}" --format json; then
+    python3 -m wickie_agent.lint "${VAULT_PATH}" --format json | tee "${LINT_REPORT_FILE}"; then
     LINT_CLI_STATUS=$?
     echo "Deterministic Lint CLI reported findings (exit ${LINT_CLI_STATUS}); continuing to LLM Lint pass." >&2
   fi
+  PROMPT="Run the fresnel-lint skill against Fresnel at ${VAULT_PATH}. Use the precomputed deterministic Lint CLI JSON report at ${LINT_REPORT_FILE} (exit status ${LINT_CLI_STATUS}) without re-running the Lint CLI."
 fi
 
 if ! command -v hermes >/dev/null 2>&1; then
