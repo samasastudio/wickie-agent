@@ -61,7 +61,7 @@ Task 1: vault_contract.py shared helpers & constants
 - [x] Task 6: Create `scripts/install-remote-env.sh`, `.agents/environment.json`, and root `AGENTS.md`
 - [x] Task 7a: Author Remote Wickie skills under `.agents/skills/fresnel-*`
 - [x] Task 7b: Vendor Obsidian format skills into `.agents/skills/` and add bundle validation tests
-- [ ] Task 8: Build automated rollout scripts (`scripts/smoke-remote.sh`, `scripts/migrate-from-gcp.sh`) and tests
+- [x] Task 8: Build automated rollout scripts (`scripts/smoke-remote.sh`, `scripts/migrate-from-gcp.sh`) and tests
 - [ ] Task 9: Write ADR-0005, Remote setup/cutover guide, upstream contracts update, and `check.sh` wiring
 
 ### Checkpoint 3: Local Complete & Ready for Live Remote Smoke Test

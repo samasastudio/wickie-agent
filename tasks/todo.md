@@ -207,13 +207,13 @@ Plan reference: [plan.md](./plan.md) | Spec reference: [SPEC.md](../SPEC.md)
 **Description:** Create `scripts/smoke-remote.sh` for one-command live verification inside a Remote Antigravity container (verifying toolchain + `better-sqlite3`, env var presence without printing values, `wickie-sync pull`, `private/` and `.obsidian/` absence, historical `mtime` preservation, `wickie-sync check`, and fail-closed `--dry-run` pre-push gate checks without mutating live Fresnel). Create `scripts/migrate-from-gcp.sh` for staged local cutover (`--stage pause-gcp`, `--stage resume-gcp`, `--stage destroy-gcp`, all supporting `--dry-run` and confirmation gates) so pausing GCP during soak, rolling back if needed, seeding `wiki/_wickie-memory.md` from live `MEMORY.md`, and running `terraform destroy` are completely scripted.
 
 **Acceptance criteria:**
-- [ ] `scripts/smoke-remote.sh` passes `bash -n` and `shellcheck`, supports `--dry-run`, never prints secret values, and tests both passing and fail-closed gate cases without pushing live mutations.
-- [ ] `scripts/migrate-from-gcp.sh` passes `bash -n` and `shellcheck`, supports `--stage pause-gcp|resume-gcp|destroy-gcp` with `--dry-run`, never mutates VM `MEMORY.md`, and requires explicit confirmation before `terraform destroy`.
-- [ ] Unit tests in `tests/test_remote_rollout_scripts.py` verify CLI flags, `--dry-run` plans, secret non-leakage, and error exits for both scripts.
+- [x] `scripts/smoke-remote.sh` passes `bash -n` and `shellcheck`, supports `--dry-run`, never prints secret values, and tests both passing and fail-closed gate cases without pushing live mutations.
+- [x] `scripts/migrate-from-gcp.sh` passes `bash -n` and `shellcheck`, supports `--stage pause-gcp|resume-gcp|destroy-gcp` with `--dry-run`, never mutates VM `MEMORY.md`, and requires explicit confirmation before `terraform destroy`.
+- [x] Unit tests in `tests/test_remote_rollout_scripts.py` verify CLI flags, `--dry-run` plans, secret non-leakage, and error exits for both scripts.
 
 **Verification:**
-- [ ] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_remote_rollout_scripts.py -v`
-- [ ] Shell checks pass: `bash -n scripts/smoke-remote.sh scripts/migrate-from-gcp.sh`
+- [x] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_remote_rollout_scripts.py -v`
+- [x] Shell checks pass: `bash -n scripts/smoke-remote.sh scripts/migrate-from-gcp.sh`
 
 **Dependencies:** Task 4, Task 6
 
