@@ -30,12 +30,12 @@ Plan reference: [plan.md](./plan.md) | Spec reference: [SPEC.md](../SPEC.md)
 **Description:** Create `src/wickie_agent/sync/snapshot.py` to manage an out-of-vault Git baseline (`--git-dir` outside Fresnel, never creating `.git` inside the vault) and compute structured diffs (added, modified, deleted files plus baseline text lookup). Create `src/wickie_agent/sync/ob_client.py` to wrap `ob sync-setup`, `ob sync-config` (`--excluded-folders "private"`, `--file-types "image,audio,video,pdf,unsupported"`, `--configs ""`), and `ob sync` without ever logging secrets, failing closed if `private/` appears on disk.
 
 **Acceptance criteria:**
-- [ ] `snapshot.py` initializes/refreshes an out-of-vault Git baseline and accurately reports added, modified, and deleted relative paths (including nested paths and spaces in filenames).
-- [ ] `ob_client.py` always runs `ob sync-setup` -> `ob sync-config` (excluding `private`, enabling `unsupported`, clearing `configs`) -> `ob sync` in strict order, checks required env vars without echoing them, and aborts if `private/` exists on disk.
-- [ ] Unit tests verify snapshot diffing, zero `.git` directory inside the vault, strict `ob` command ordering, and fail-closed missing-secret / `private/` handling.
+- [x] `snapshot.py` initializes/refreshes an out-of-vault Git baseline and accurately reports added, modified, and deleted relative paths (including nested paths and spaces in filenames).
+- [x] `ob_client.py` always runs `ob sync-setup` -> `ob sync-config` (excluding `private`, enabling `unsupported`, clearing `configs`) -> `ob sync` in strict order, checks required env vars without echoing them, and aborts if `private/` exists on disk.
+- [x] Unit tests verify snapshot diffing, zero `.git` directory inside the vault, strict `ob` command ordering, and fail-closed missing-secret / `private/` handling.
 
 **Verification:**
-- [ ] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_sync_snapshot_and_ob.py -v`
+- [x] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_sync_snapshot_and_ob.py -v`
 
 **Dependencies:** Task 1
 

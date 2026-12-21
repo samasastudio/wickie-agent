@@ -42,7 +42,7 @@ Task 1: vault_contract.py shared helpers & constants
 
 ### Phase 1: Foundation (Contract, Snapshot, `ob` Client, Pre-Push Gate)
 - [x] Task 1: Extend `vault_contract.py` with Remote sync constants and shared Enrichment validator
-- [ ] Task 2: Build out-of-vault baseline snapshot and `ob` subprocess wrapper
+- [x] Task 2: Build out-of-vault baseline snapshot and `ob` subprocess wrapper
 - [ ] Task 3: Build mode-aware pre-push diff gate (`sync/gate.py`)
 
 ### Checkpoint 1: Foundation
