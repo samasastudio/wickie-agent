@@ -7,13 +7,13 @@ Plan reference: [plan.md](./plan.md) | Spec reference: [SPEC.md](../SPEC.md)
 **Description:** Add canonical Remote Antigravity sync constants (memory file path `wiki/_wickie-memory.md`, 2,200-char memory ceiling, `ob` excluded folders/file types/configs, default remote vault path, and `wickie-remote-agy` device name) to `src/wickie_agent/vault_contract.py`, and factor `validate_non_destructive_enrichment()` into `vault_contract.py` so `guardrail/policy.py` and `sync/gate.py` share one implementation without duplication.
 
 **Acceptance criteria:**
-- [ ] `vault_contract.py` defines canonical constants for bounded memory (`wiki/_wickie-memory.md`, `2200`), Remote vault defaults, and `ob` sync filter settings.
-- [ ] `validate_non_destructive_enrichment()` lives in `vault_contract.py` and `guardrail/policy.py` delegates to it with identical error messages and behavior.
-- [ ] Existing guardrail and lint unit tests pass unchanged.
+- [x] `vault_contract.py` defines canonical constants for bounded memory (`wiki/_wickie-memory.md`, `2200`), Remote vault defaults, and `ob` sync filter settings.
+- [x] `validate_non_destructive_enrichment()` lives in `vault_contract.py` and `guardrail/policy.py` delegates to it with identical error messages and behavior.
+- [x] Existing guardrail and lint unit tests pass unchanged.
 
 **Verification:**
-- [ ] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_guardrail_plugin.py tests/test_lint_cli.py -v`
-- [ ] Repo checks pass: `./scripts/check.sh`
+- [x] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_guardrail_plugin.py tests/test_lint_cli.py -v`
+- [x] Repo checks pass: `./scripts/check.sh`
 
 **Dependencies:** None
 
