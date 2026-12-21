@@ -159,12 +159,12 @@ Plan reference: [plan.md](./plan.md) | Spec reference: [SPEC.md](../SPEC.md)
 **Description:** Create Antigravity-native versions of Wickie's four core skills under `.agents/skills/` (`fresnel-enrichment`, `fresnel-compilation` including `references/editorial-craft.md`, `fresnel-lint`, and `fresnel-query`), adapted from `hermes/skills/` to use `wickie-sync pull/check/push`, `wiki/_wickie-memory.md`, Antigravity's native web search/browser/HTML preview capabilities, and `/tmp/fresnel-wiki`.
 
 **Acceptance criteria:**
-- [ ] All four skills plus `editorial-craft.md` exist under `.agents/skills/` with valid YAML frontmatter (`name`, `description`).
-- [ ] Each skill enforces `wickie-sync pull` -> `wickie-sync check` (where applicable) -> guarded edits -> `wickie-sync push --mode <mode>` and never invokes raw `ob sync`.
-- [ ] Prose matches `GLOSSARY.md` and `CODING_STANDARDS.md` (no em-dashes or en-dashes, no Hermes-only references).
+- [x] All four skills plus `editorial-craft.md` exist under `.agents/skills/` with valid YAML frontmatter (`name`, `description`).
+- [x] Each skill enforces `wickie-sync pull` -> `wickie-sync check` (where applicable) -> guarded edits -> `wickie-sync push --mode <mode>` and never invokes raw `ob sync`.
+- [x] Prose matches `GLOSSARY.md` and `CODING_STANDARDS.md` (no em-dashes or en-dashes, no Hermes-only references).
 
 **Verification:**
-- [ ] Manual and automated frontmatter/content check via Task 7b bundle tests.
+- [x] Manual and automated frontmatter/content check via Task 7b bundle tests.
 
 **Dependencies:** Task 6
 
