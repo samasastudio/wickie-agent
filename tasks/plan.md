@@ -51,11 +51,11 @@ Task 1: vault_contract.py shared helpers & constants
 
 ### Phase 2: CLI & Guardrail Hook
 - [x] Task 4: Build `wickie-sync` CLI (`pull`, `check`, `diff`, `push`) and package entrypoint
-- [ ] Task 5: Build fail-closed Antigravity `PreToolUse` hook adapter (`guardrail/agy_hook.py`)
+- [x] Task 5: Build fail-closed Antigravity `PreToolUse` hook adapter (`guardrail/agy_hook.py`)
 
 ### Checkpoint 2: Core Tooling
-- [ ] `wickie-sync` end-to-end mocked tests and `agy_hook` fail-closed tests pass
-- [ ] `./scripts/check.sh` passes cleanly
+- [x] `wickie-sync` end-to-end mocked tests and `agy_hook` fail-closed tests pass
+- [x] `./scripts/check.sh` passes cleanly
 
 ### Phase 3: Remote Antigravity Bundle, Rollout Scripts & Cutover Docs
 - [ ] Task 6: Create `scripts/install-remote-env.sh`, `.agents/environment.json`, and root `AGENTS.md`

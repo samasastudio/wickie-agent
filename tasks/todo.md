@@ -106,12 +106,12 @@ Plan reference: [plan.md](./plan.md) | Spec reference: [SPEC.md](../SPEC.md)
 **Description:** Create `src/wickie_agent/guardrail/agy_hook.py` translating Antigravity `PreToolUse` JSON stdin payloads (`read_file`, `write_file`, `edit_file`, `run_command` with PascalCase arguments) into `guardrail/policy.py:evaluate_tool_call()`, outputting `{"decision": "allow"|"deny", "reason": "..."}` with exit code `0`, and failing closed (`exit 0` + `{"decision": "deny"}`) on malformed JSON or internal exceptions. Wire `.agents/hooks.json` to invoke it when `$FRESNEL_VAULT_PATH` is active.
 
 **Acceptance criteria:**
-- [ ] `agy_hook.py` maps Antigravity tool names and argument keys (`Path`, `Content`, `Target`, `Replacement`, `Append`, `CommandLine`) accurately into `policy.evaluate_tool_call()`.
-- [ ] Any exception, missing payload field, or malformed stdin JSON exits `0` with `{"decision": "deny", "reason": "..."}` (never failing open).
-- [ ] `.agents/hooks.json` conforms to Antigravity's native `hooks.json` schema.
+- [x] `agy_hook.py` maps Antigravity tool names and argument keys (`Path`, `Content`, `Target`, `Replacement`, `Append`, `CommandLine`) accurately into `policy.evaluate_tool_call()`.
+- [x] Any exception, missing payload field, or malformed stdin JSON exits `0` with `{"decision": "deny", "reason": "..."}` (never failing open).
+- [x] `.agents/hooks.json` conforms to Antigravity's native `hooks.json` schema.
 
 **Verification:**
-- [ ] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_agy_hook.py -v`
+- [x] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_agy_hook.py -v`
 
 **Dependencies:** Task 1
 
@@ -125,8 +125,8 @@ Plan reference: [plan.md](./plan.md) | Spec reference: [SPEC.md](../SPEC.md)
 ---
 
 ## Checkpoint 2: After Tasks 4-5
-- [ ] All unit tests pass (`PYTHONPATH=src python3 -m unittest discover -s tests -v`)
-- [ ] `./scripts/check.sh` passes cleanly
+- [x] All unit tests pass (`PYTHONPATH=src python3 -m unittest discover -s tests -v`)
+- [x] `./scripts/check.sh` passes cleanly
 
 ---
 
