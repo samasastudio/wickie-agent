@@ -30,3 +30,19 @@ This reference records CLI flags, config schemas, and binary paths verified dire
 - **Herdr install path**: `/var/lib/wickie/.local/bin/herdr`, symlinked to `/usr/local/bin/herdr`.
 - **Herdr commands**: `herdr integration install hermes` (installs `herdr-agent-state` plugin), `herdr --remote wickie@wickie-fresnel-vm`.
 - **Ovis commands**: `ovis status`, `ovis login`, `ovis pair`, `ovis start`, `ovis phone`.
+
+## Obsidian Headless `0.0.14` (Source Audit of `cli.js`)
+
+- **Setup vs pull**: `ob sync-setup` only validates credentials, writes local sync metadata, creates the empty directory, and exits without downloading files. Running `ob sync-config --excluded-folders "private"` before `ob sync` ensures `private/` never lands on disk (`_allowSyncFile` skips `private` and `private/*` before `pull()`).
+- **Timestamp preservation**: `syncFileDown()` passes `{ ctime, mtime }` and `applyWriteOptions()` calls `fsPromises.utimes()`, preserving server `mtime` on cold pulls so the 300-second Inbox settling window works out of the box.
+- **Auth env var**: `OBSIDIAN_AUTH_TOKEN` is read directly from `process.env.OBSIDIAN_AUTH_TOKEN` before `~/.config/obsidian-headless/auth_token`. `deviceName` is only a label attached to version history (stateless; no device slot leak across ephemeral containers).
+- **Dot-folders and `.html` files**: Dot-prefixed paths are skipped by `ob` sync (so Remote bounded memory lives at `wiki/_wickie-memory.md`). `.html` files fall through to `"unsupported"`, so Remote pulls always pass:
+  `ob sync-config --path "$VAULT" --excluded-folders "private" --file-types "image,audio,video,pdf,unsupported" --configs ""`
+  Clearing `--configs ""` keeps `.obsidian/` untouched from ephemeral containers.
+
+## Remote Antigravity Containers and `hooks.json`
+
+- **Verified container baseline (live probe)**: user `antigravity`, Node `v22.23.5`, npm `12.2.2`, Python `3.12.16`, Git `2.56.1`, no proxy env vars, outbound HTTPS (`api.obsidian.md` -> `302`) and WSS (`wss://sync-01.obsidian.md/` -> `OPEN`). `PyYAML` is not preinstalled; `scripts/install-remote-env.sh` installs `wickie-agent` in `$HOME/.wickie-venv`.
+- **npm 12 `allowScripts` caveat (live probe)**: `npm install obsidian-headless defuddle` blocks `better-sqlite3@12.11.1`'s native install script by default. `scripts/install-remote-env.sh` approves/rebuilds `better-sqlite3` and asserts `require('better-sqlite3')` succeeds.
+- **CLI parity note**: `agy --remote-agent --print` is not yet supported upstream; use Cloud Automation **Run Now** or interactive Remote chat instead.
+- **Android host `hooks.json` behavior (observed live)**: Antigravity App hot-loads workspace `.agents/hooks.json` on the Android host `/system/bin/sh`, where `python3` is absent (Python lives in the Linux Terminal VM). Therefore `.agents/hooks.json` uses POSIX checks to return `{"decision":"allow"}` when no Fresnel vault is active (`FRESNEL_VAULT_PATH` unset and `/tmp/fresnel-wiki` absent), and fails closed with `{"decision":"deny"}` when a vault is active without `wickie-hook` or `python3`. Whether `.agents/hooks.json` fires inside Google-managed Remote Agent containers remains to be verified during the live smoke test (`wickie-sync push` enforces the contract regardless).

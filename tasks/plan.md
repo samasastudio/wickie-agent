@@ -62,10 +62,10 @@ Task 1: vault_contract.py shared helpers & constants
 - [x] Task 7a: Author Remote Wickie skills under `.agents/skills/fresnel-*`
 - [x] Task 7b: Vendor Obsidian format skills into `.agents/skills/` and add bundle validation tests
 - [x] Task 8: Build automated rollout scripts (`scripts/smoke-remote.sh`, `scripts/migrate-from-gcp.sh`) and tests
-- [ ] Task 9: Write ADR-0005, Remote setup/cutover guide, upstream contracts update, and `check.sh` wiring
+- [x] Task 9: Write ADR-0005, Remote setup/cutover guide, upstream contracts update, and `check.sh` wiring
 
 ### Checkpoint 3: Local Complete & Ready for Live Remote Smoke Test
-- [ ] Full `./scripts/check.sh` green locally
+- [x] Full `./scripts/check.sh` green locally
 - [ ] Push `remote-antigravity` branch and execute live Remote Antigravity smoke test (install, `better-sqlite3`, `wickie-sync pull`, `private/` exclusion, `mtime` check, hook firing probe, 1 run per workflow)
 - [ ] Complete 24-48h live soak with GCP timers paused before post-soak teardown (`terraform destroy`, `fresnel-note` update, merge to `master`)
 

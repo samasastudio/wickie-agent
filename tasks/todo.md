@@ -231,12 +231,12 @@ Plan reference: [plan.md](./plan.md) | Spec reference: [SPEC.md](../SPEC.md)
 **Description:** Document the architectural transition in `docs/adr/0005-remote-antigravity-curator-and-pre-push-gate.md`, write `docs/remote-antigravity-setup.md` (with exact Project Environment Variables, all 3 `America/Chicago` Cloud Automation prompts/schedules, `smoke-remote.sh` execution, soak period, and `migrate-from-gcp.sh` cutover/rollback steps), record our verified `obsidian-headless@0.0.14` and Remote Agent container findings in `docs/upstream-contracts.md`, and add `scripts/install-remote-env.sh`, `scripts/smoke-remote.sh`, and `scripts/migrate-from-gcp.sh` to `scripts/check.sh`.
 
 **Acceptance criteria:**
-- [ ] ADR-0005 documents the move from GCE/Hermes to Remote Antigravity, the pre-push diff gate, and the `OBSIDIAN_*` env-var security trade-off.
-- [ ] `docs/remote-antigravity-setup.md` gives copy-pasteable prompts and cron schedules (`America/Chicago`) for all 3 Cloud Automations plus the scripted soak and GCP teardown/rollback runbook.
-- [ ] `scripts/check.sh` lints all three new scripts and passes 100% locally.
+- [x] ADR-0005 documents the move from GCE/Hermes to Remote Antigravity, the pre-push diff gate, and the `OBSIDIAN_*` env-var security trade-off.
+- [x] `docs/remote-antigravity-setup.md` gives copy-pasteable prompts and cron schedules (`America/Chicago`) for all 3 Cloud Automations plus the scripted soak and GCP teardown/rollback runbook.
+- [x] `scripts/check.sh` lints all three new scripts and passes 100% locally.
 
 **Verification:**
-- [ ] Full suite passes: `./scripts/check.sh --verbose`
+- [x] Full suite passes: `./scripts/check.sh --verbose`
 
 **Dependencies:** Task 6, Task 7b, Task 8
 
@@ -251,7 +251,7 @@ Plan reference: [plan.md](./plan.md) | Spec reference: [SPEC.md](../SPEC.md)
 ---
 
 ## Checkpoint 3: Ready for Live Remote Smoke Test & Cutover
-- [ ] Full `./scripts/check.sh` passes locally
+- [x] Full `./scripts/check.sh` passes locally
 - [ ] Push `remote-antigravity` branch to GitHub
 - [ ] Run live Remote Antigravity smoke test (install + `better-sqlite3` + `wickie-sync pull` + `private/` check + `mtime` check + `.agents/hooks.json` firing probe + 1 run per workflow)
 - [ ] Complete 24-48h soak with GCP timers paused, then seek explicit approval for `terraform destroy` and `saj-agy-toolkit` `fresnel-note` update
