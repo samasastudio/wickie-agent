@@ -184,11 +184,11 @@ Plan reference: [plan.md](./plan.md) | Spec reference: [SPEC.md](../SPEC.md)
 **Description:** Vendor the three Obsidian format skills (`obsidian-markdown`, `obsidian-bases`, `json-canvas`) into `.agents/skills/` so Remote Agent containers always have them available without local plugins, and add `tests/test_remote_bundle.py` validating `.agents/environment.json`, `.agents/hooks.json`, `AGENTS.md`, and all `.agents/skills/*/SKILL.md` files.
 
 **Acceptance criteria:**
-- [ ] `obsidian-markdown`, `obsidian-bases`, and `json-canvas` skills exist under `.agents/skills/`.
-- [ ] `tests/test_remote_bundle.py` validates JSON schemas, skill frontmatter, absence of raw `ob sync` in Wickie skills, `MEMORY.md` boundary preservation, and Glossary/style checks.
+- [x] `obsidian-markdown`, `obsidian-bases`, and `json-canvas` skills exist under `.agents/skills/`.
+- [x] `tests/test_remote_bundle.py` validates JSON schemas, skill frontmatter, absence of raw `ob sync` in Wickie skills, `MEMORY.md` boundary preservation, and Glossary/style checks.
 
 **Verification:**
-- [ ] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_remote_bundle.py -v`
+- [x] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_remote_bundle.py -v`
 
 **Dependencies:** Task 6, Task 7a
 

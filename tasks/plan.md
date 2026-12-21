@@ -60,7 +60,7 @@ Task 1: vault_contract.py shared helpers & constants
 ### Phase 3: Remote Antigravity Bundle, Rollout Scripts & Cutover Docs
 - [x] Task 6: Create `scripts/install-remote-env.sh`, `.agents/environment.json`, and root `AGENTS.md`
 - [x] Task 7a: Author Remote Wickie skills under `.agents/skills/fresnel-*`
-- [ ] Task 7b: Vendor Obsidian format skills into `.agents/skills/` and add bundle validation tests
+- [x] Task 7b: Vendor Obsidian format skills into `.agents/skills/` and add bundle validation tests
 - [ ] Task 8: Build automated rollout scripts (`scripts/smoke-remote.sh`, `scripts/migrate-from-gcp.sh`) and tests
 - [ ] Task 9: Write ADR-0005, Remote setup/cutover guide, upstream contracts update, and `check.sh` wiring
 
