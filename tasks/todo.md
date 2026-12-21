@@ -54,12 +54,12 @@ Plan reference: [plan.md](./plan.md) | Spec reference: [SPEC.md](../SPEC.md)
 **Description:** Implement `src/wickie_agent/sync/gate.py` to evaluate a vault diff against Fresnel's contract across all four modes (`query`, `enrich`, `compile`, `lint`): protecting Protected Artifacts, blocking `private/`, enforcing the 300s Inbox settling window and byte-for-byte Source prose preservation during `enrich` graduations, blocking `sources/` deletions, preserving registered tags in `tags.md`, enforcing strictly append-only `log.md`, allowing `wiki/_wickie-memory.md` (<= 2,200 chars) in all four modes, and blocking only new `wiki/` mechanical `wickie-lint` regressions relative to the baseline snapshot.
 
 **Acceptance criteria:**
-- [ ] Each mode (`query`, `enrich`, `compile`, `lint`) permits only its allowed write surfaces plus `wiki/_wickie-memory.md` (<= 2,200 chars).
-- [ ] Out-of-policy edits (Protected Artifact change, `private/` file, Source prose edit, Source delete, unsettled Inbox graduation, removed tag, non-append `log.md`, oversized memory file, or new `wiki/` Lint regression) produce clear `GateViolation` entries and fail the gate.
-- [ ] Pre-existing `wiki/` Lint findings present in the baseline do not block a push.
+- [x] Each mode (`query`, `enrich`, `compile`, `lint`) permits only its allowed write surfaces plus `wiki/_wickie-memory.md` (<= 2,200 chars).
+- [x] Out-of-policy edits (Protected Artifact change, `private/` file, Source prose edit, Source delete, unsettled Inbox graduation, removed tag, non-append `log.md`, oversized memory file, or new `wiki/` Lint regression) produce clear `GateViolation` entries and fail the gate.
+- [x] Pre-existing `wiki/` Lint findings present in the baseline do not block a push.
 
 **Verification:**
-- [ ] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_sync_gate.py -v`
+- [x] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_sync_gate.py -v`
 
 **Dependencies:** Task 1, Task 2
 
@@ -72,8 +72,8 @@ Plan reference: [plan.md](./plan.md) | Spec reference: [SPEC.md](../SPEC.md)
 ---
 
 ## Checkpoint 1: After Tasks 1-3
-- [ ] All unit tests pass (`PYTHONPATH=src python3 -m unittest discover -s tests -v`)
-- [ ] `./scripts/check.sh` passes with zero regressions
+- [x] All unit tests pass (`PYTHONPATH=src python3 -m unittest discover -s tests -v`)
+- [x] `./scripts/check.sh` passes with zero regressions
 
 ---
 

@@ -43,11 +43,11 @@ Task 1: vault_contract.py shared helpers & constants
 ### Phase 1: Foundation (Contract, Snapshot, `ob` Client, Pre-Push Gate)
 - [x] Task 1: Extend `vault_contract.py` with Remote sync constants and shared Enrichment validator
 - [x] Task 2: Build out-of-vault baseline snapshot and `ob` subprocess wrapper
-- [ ] Task 3: Build mode-aware pre-push diff gate (`sync/gate.py`)
+- [x] Task 3: Build mode-aware pre-push diff gate (`sync/gate.py`)
 
 ### Checkpoint 1: Foundation
-- [ ] Unit tests pass for contract helpers, snapshot/diff, `ob` client ordering, and all 4 gate modes
-- [ ] `./scripts/check.sh` passes with zero regressions to v1 tests
+- [x] Unit tests pass for contract helpers, snapshot/diff, `ob` client ordering, and all 4 gate modes
+- [x] `./scripts/check.sh` passes with zero regressions to v1 tests
 
 ### Phase 2: CLI & Guardrail Hook
 - [ ] Task 4: Build `wickie-sync` CLI (`pull`, `check`, `diff`, `push`) and package entrypoint
