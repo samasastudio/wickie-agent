@@ -50,7 +50,7 @@ Task 1: vault_contract.py shared helpers & constants
 - [x] `./scripts/check.sh` passes with zero regressions to v1 tests
 
 ### Phase 2: CLI & Guardrail Hook
-- [ ] Task 4: Build `wickie-sync` CLI (`pull`, `check`, `diff`, `push`) and package entrypoint
+- [x] Task 4: Build `wickie-sync` CLI (`pull`, `check`, `diff`, `push`) and package entrypoint
 - [ ] Task 5: Build fail-closed Antigravity `PreToolUse` hook adapter (`guardrail/agy_hook.py`)
 
 ### Checkpoint 2: Core Tooling

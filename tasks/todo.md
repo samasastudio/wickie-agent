@@ -82,12 +82,12 @@ Plan reference: [plan.md](./plan.md) | Spec reference: [SPEC.md](../SPEC.md)
 **Description:** Implement `src/wickie_agent/sync/cli.py` and `__main__.py` exposing `wickie-sync pull`, `wickie-sync check <enrich|compile|lint>`, `wickie-sync diff`, and `wickie-sync push --mode <enrich|compile|lint|query> [--dry-run]`, and register `wickie-sync` in `pyproject.toml`. `check compile` derives last Compilation time from `log.md` (falling back to `wiki/` mtimes) so idle runs skip cleanly without a local VM stamp file. `push` invokes `ob sync` only when `gate.py` passes and `--dry-run` is not set.
 
 **Acceptance criteria:**
-- [ ] `wickie-sync pull` pulls via `ob_client`, records the out-of-vault baseline snapshot, and captures baseline `wiki/` Lint findings.
-- [ ] `wickie-sync check enrich|compile|lint` returns structured JSON (`should_run`, counts, file list) accurately handling unsettled Inbox items and `log.md` Compilation timestamps.
-- [ ] `wickie-sync push` refuses to invoke `ob sync` on any gate violation (exiting non-zero with violations printed) and updates the baseline snapshot after a clean push.
+- [x] `wickie-sync pull` pulls via `ob_client`, records the out-of-vault baseline snapshot, and captures baseline `wiki/` Lint findings.
+- [x] `wickie-sync check enrich|compile|lint` returns structured JSON (`should_run`, counts, file list) accurately handling unsettled Inbox items and `log.md` Compilation timestamps.
+- [x] `wickie-sync push` refuses to invoke `ob sync` on any gate violation (exiting non-zero with violations printed) and updates the baseline snapshot after a clean push.
 
 **Verification:**
-- [ ] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_sync_cli.py -v`
+- [x] Tests pass: `PYTHONPATH=src python3 -m unittest tests/test_sync_cli.py -v`
 
 **Dependencies:** Task 2, Task 3
 
