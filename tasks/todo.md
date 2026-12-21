@@ -135,13 +135,13 @@ Plan reference: [plan.md](./plan.md) | Spec reference: [SPEC.md](../SPEC.md)
 **Description:** Create an idempotent Remote Agent installer script (`scripts/install-remote-env.sh`) invoked by `.agents/environment.json` that sets up a Python venv with `wickie-agent`, installs `obsidian-headless` and `defuddle` under Node with npm 12 `better-sqlite3` script approval/rebuild verification, and exposes `ob`, `defuddle`, `wickie-sync`, and `wickie-lint` on `PATH`. Update root `AGENTS.md` so Remote Antigravity sessions automatically load Wickie's persona, Glossary vocabulary, visual storytelling craft, `wiki/_wickie-memory.md` guidance, and mandatory `wickie-sync` workflow rules while keeping repo contributor instructions intact.
 
 **Acceptance criteria:**
-- [ ] `scripts/install-remote-env.sh` passes `bash -n` and `shellcheck`, supports `--dry-run`, and verifies `require('better-sqlite3')` after install.
-- [ ] `.agents/environment.json` is valid JSON with an `install` command calling `bash scripts/install-remote-env.sh`.
-- [ ] Root `AGENTS.md` stays concise (< 24 KB), uses exact `GLOSSARY.md` terms without em-dashes/en-dashes, preserves the `MEMORY.md` boundary rule, and directs Remote Wickie to use `wickie-sync` exclusively.
+- [x] `scripts/install-remote-env.sh` passes `bash -n` and `shellcheck`, supports `--dry-run`, and verifies `require('better-sqlite3')` after install.
+- [x] `.agents/environment.json` is valid JSON with an `install` command calling `bash scripts/install-remote-env.sh`.
+- [x] Root `AGENTS.md` stays concise (< 24 KB), uses exact `GLOSSARY.md` terms without em-dashes/en-dashes, preserves the `MEMORY.md` boundary rule, and directs Remote Wickie to use `wickie-sync` exclusively.
 
 **Verification:**
-- [ ] Shell checks pass: `bash -n scripts/install-remote-env.sh && bash scripts/install-remote-env.sh --dry-run`
-- [ ] JSON valid: `python3 -m json.tool .agents/environment.json >/dev/null`
+- [x] Shell checks pass: `bash -n scripts/install-remote-env.sh && bash scripts/install-remote-env.sh --dry-run`
+- [x] JSON valid: `python3 -m json.tool .agents/environment.json >/dev/null`
 
 **Dependencies:** Task 4, Task 5
 
