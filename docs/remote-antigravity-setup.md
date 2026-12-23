@@ -6,7 +6,7 @@ This guide covers standing up Wickie V2 inside a Google-managed **Remote Antigra
 
 1. Open [antigravity.google.com](https://antigravity.google.com) (or Antigravity App > **New Project** > **Remote**).
 2. Attach this GitHub repository (`wickie-agent`), selecting branch `remote-antigravity` until post-soak merge to `master`.
-3. Confirm `.agents/environment.json` is present; it runs `bash scripts/install-remote-env.sh` automatically on every fresh ephemeral container to install `wickie-agent`, `obsidian-headless` (with npm 12 `better-sqlite3` script approval/rebuild verification), `defuddle`, and `$HOME/.local/bin` symlinks (`wickie-sync`, `wickie-lint`, `wickie-hook`, `ob`, `defuddle`).
+3. Confirm `.agents/environment.json` is present; it runs `bash scripts/install-remote-env.sh` automatically on every fresh ephemeral container to install `wickie-agent`, `obsidian-headless` (with npm 12 `better-sqlite3` `prebuild-install`/rebuild and `:memory:` native-binding verification), `defuddle`, and `$HOME/.local/bin` symlinks (`wickie-sync`, `wickie-lint`, `wickie-hook`, `ob`, `defuddle`).
 
 ## 2. Configure Project Environment Variables
 
@@ -36,7 +36,7 @@ What it verifies without pushing any mutations to live Fresnel:
 4. Historical `inbox/` `mtime` ages are preserved, and `wickie-sync check enrich|compile|lint --format json` returns valid JSON.
 5. An isolated temporary scratch vault confirms a valid `query` spark passes `wickie-sync push --mode query --dry-run` and a Protected Artifact mutation fails closed.
 
-Also probe whether `.agents/hooks.json` fires on `PreToolUse` inside Remote Agents by asking Wickie to run `read_file` on a nonexistent `private/` test path or attempting an out-of-policy dry check, and record the observed result in `docs/upstream-contracts.md`.
+Live Remote Agents testing confirmed `.agents/hooks.json` does not currently intercept tool calls inside Google-managed Remote containers, so `wickie-sync push` is the primary enforcement gate (details recorded in `docs/upstream-contracts.md`).
 
 ## 4. Seed Bounded Memory (`wiki/_wickie-memory.md`)
 

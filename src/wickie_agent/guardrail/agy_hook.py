@@ -63,6 +63,16 @@ def _path_targets_vault(
     return resolved == vault_root or resolved.is_relative_to(vault_root)
 
 
+_FILE_TOOL_PATH_KEYS: dict[str, str] = {
+    "read_file": "Path",
+    "view_file": "AbsolutePath",
+    "write_file": "Path",
+    "write_to_file": "TargetFile",
+    "edit_file": "Path",
+    "replace_file_content": "TargetFile",
+}
+
+
 def _translate_tool_call(
     tool_name: str,
     raw_args: dict[str, Any],
@@ -71,6 +81,9 @@ def _translate_tool_call(
     if tool_name == "read_file":
         return "read_file", {"path": raw_args.get("Path", "")}
 
+    if tool_name == "view_file":
+        return "read_file", {"path": raw_args.get("AbsolutePath", "")}
+
     if tool_name == "write_file":
         mapped_name = "append_file" if raw_args.get("Append") is True else "write_file"
         return mapped_name, {
@@ -78,11 +91,25 @@ def _translate_tool_call(
             "content": raw_args.get("Content"),
         }
 
+    if tool_name == "write_to_file":
+        mapped_name = "append_file" if raw_args.get("Append") is True else "write_file"
+        return mapped_name, {
+            "path": raw_args.get("TargetFile", ""),
+            "content": raw_args.get("CodeContent"),
+        }
+
     if tool_name == "edit_file":
         return "edit_file", {
             "path": raw_args.get("Path", ""),
             "old_text": raw_args.get("Target"),
             "new_text": raw_args.get("Replacement"),
+        }
+
+    if tool_name == "replace_file_content":
+        return "edit_file", {
+            "path": raw_args.get("TargetFile", ""),
+            "old_text": raw_args.get("TargetContent"),
+            "new_text": raw_args.get("ReplacementContent"),
         }
 
     if tool_name == "run_command":
@@ -139,12 +166,13 @@ def evaluate_pre_tool_use(payload: Any) -> dict[str, str]:
     cwd = payload.get("cwd")
     cwd_str = cwd if isinstance(cwd, str) and cwd.strip() else None
 
-    if tool_name in {"read_file", "write_file", "edit_file"}:
-        raw_path = raw_args.get("Path")
+    path_key = _FILE_TOOL_PATH_KEYS.get(tool_name)
+    if path_key is not None:
+        raw_path = raw_args.get(path_key)
         if not isinstance(raw_path, str) or not raw_path.strip():
             return {
                 "decision": "deny",
-                "reason": f"Missing Path argument for tool '{tool_name}'.",
+                "reason": f"Missing {path_key} argument for tool '{tool_name}'.",
             }
         if not _path_targets_vault(raw_path, cwd_str, vault_root):
             return {"decision": "allow"}

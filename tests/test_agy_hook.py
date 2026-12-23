@@ -288,7 +288,15 @@ class TestAgyHook(unittest.TestCase):
         self.assertIsInstance(pre_hooks, list)
         self.assertGreaterEqual(len(pre_hooks), 1)
         matcher = pre_hooks[0]["matcher"]
-        for tool in ("read_file", "write_file", "edit_file", "run_command"):
+        for tool in (
+            "read_file",
+            "view_file",
+            "write_file",
+            "write_to_file",
+            "edit_file",
+            "replace_file_content",
+            "run_command",
+        ):
             self.assertIn(tool, matcher)
         handlers = pre_hooks[0]["hooks"]
         self.assertEqual(handlers[0]["type"], "command")
@@ -324,6 +332,124 @@ class TestAgyHook(unittest.TestCase):
         )
         self.assertEqual(res_with_vault.returncode, 0, msg=res_with_vault.stderr)
         self.assertEqual(json.loads(res_with_vault.stdout)["decision"], "deny")
+
+    def test_remote_antigravity_tool_names_enforced(self) -> None:
+        # view_file (AbsolutePath): allowed outside vault and on todo.md;
+        # denied on private/ and when AbsolutePath is missing.
+        rc, out = self._run_subprocess(
+            self._payload("view_file", {"AbsolutePath": str(self.workspace / "README.md")})
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["decision"], "allow")
+
+        rc, out = self._run_subprocess(
+            self._payload("view_file", {"AbsolutePath": str(self.vault / "todo.md")})
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["decision"], "allow")
+
+        rc, out = self._run_subprocess(
+            self._payload(
+                "view_file",
+                {"AbsolutePath": str(self.vault / "private" / "secret.md")},
+            )
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["decision"], "deny")
+
+        rc, out = self._run_subprocess(self._payload("view_file", {}))
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["decision"], "deny")
+        self.assertIn("AbsolutePath", out.get("reason", ""))
+
+        # write_to_file (TargetFile, CodeContent, Append)
+        rc, out = self._run_subprocess(
+            self._payload(
+                "write_to_file",
+                {
+                    "TargetFile": str(self.workspace / "README.md"),
+                    "CodeContent": "ok\n",
+                },
+            )
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["decision"], "allow")
+
+        rc, out = self._run_subprocess(
+            self._payload(
+                "write_to_file",
+                {
+                    "TargetFile": str(self.vault / "wiki" / "page.md"),
+                    "CodeContent": "# Page\n",
+                },
+            )
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["decision"], "allow")
+
+        rc, out = self._run_subprocess(
+            self._payload(
+                "write_to_file",
+                {
+                    "TargetFile": str(self.vault / "log.md"),
+                    "CodeContent": "- 2026-12-20T05:00:00Z [Query] Appended.\n",
+                    "Append": True,
+                },
+            )
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["decision"], "allow", msg=out)
+
+        rc, out = self._run_subprocess(
+            self._payload(
+                "write_to_file",
+                {
+                    "TargetFile": str(self.vault / "todo.md"),
+                    "CodeContent": "bad\n",
+                },
+            )
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["decision"], "deny")
+
+        rc, out = self._run_subprocess(
+            self._payload(
+                "write_to_file",
+                {
+                    "TargetFile": str(self.vault / "wiki" / "_wickie-memory.md"),
+                    "CodeContent": "x" * 2201,
+                },
+            )
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["decision"], "deny")
+
+        # replace_file_content (TargetFile, TargetContent, ReplacementContent)
+        rc, out = self._run_subprocess(
+            self._payload(
+                "replace_file_content",
+                {
+                    "TargetFile": str(self.vault / "sources" / "note.md"),
+                    "TargetContent": "Original prose.",
+                    "ReplacementContent": "Altered prose.",
+                },
+            )
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["decision"], "deny")
+
+        rc, out = self._run_subprocess(
+            self._payload(
+                "replace_file_content",
+                {
+                    "TargetFile": str(self.vault / "sources" / "note.md"),
+                    "TargetContent": "Original prose.\n",
+                    "ReplacementContent": "Original prose.\n\n## Related\n- [[page]]\n",
+                },
+            )
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["decision"], "allow", msg=out)
 
 
 if __name__ == "__main__":

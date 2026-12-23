@@ -17,7 +17,8 @@ Idempotent toolchain installer for Wickie inside an ephemeral Remote Antigravity
 Installs:
   1. Python virtualenv at WICKIE_VENV_DIR (default: $HOME/.wickie-venv) with wickie-agent.
   2. obsidian-headless and defuddle at WICKIE_NODE_DIR (default: $HOME/.wickie-node),
-     approving/rebuilding better-sqlite3 when blocked by npm 12 allowScripts.
+     fetching/rebuilding and verifying better-sqlite3's native binding when blocked
+     by npm 12 allowScripts.
   3. Symlinks for wickie-sync, wickie-lint, wickie-hook, ob, and defuddle in
      WICKIE_BIN_DIR (default: $HOME/.local/bin).
 EOF
@@ -50,7 +51,8 @@ run_cmd() {
 }
 
 check_better_sqlite3() {
-  node -e 'require(process.argv[1])' "${NODE_DIR}/node_modules/better-sqlite3" >/dev/null 2>&1
+  node -e 'const Database = require(process.argv[1]); const db = new Database(":memory:"); db.close();' \
+    "${NODE_DIR}/node_modules/better-sqlite3" >/dev/null 2>&1
 }
 
 echo "==> 1/4 Python virtualenv and wickie-agent (${VENV_DIR})"
@@ -65,41 +67,46 @@ run_cmd npm --prefix "${NODE_DIR}" install --no-save obsidian-headless defuddle
 
 echo "==> 3/4 Verify better-sqlite3 native binding (npm 12 allowScripts safe)"
 if [[ "${DRY_RUN}" == "true" ]]; then
-  echo "[dry-run] node -e 'require(process.argv[1])' ${NODE_DIR}/node_modules/better-sqlite3"
-  echo "[dry-run] (if blocked) npm --prefix ${NODE_DIR} install-scripts approve better-sqlite3 && npm --prefix ${NODE_DIR} rebuild better-sqlite3"
-  echo "[dry-run] (fallback) prebuild-install || node-gyp rebuild --release inside ${NODE_DIR}/node_modules/better-sqlite3"
+  echo "[dry-run] node -e 'const Database = require(process.argv[1]); const db = new Database(\":memory:\"); db.close();' ${NODE_DIR}/node_modules/better-sqlite3"
+  echo "[dry-run] (if missing) prebuild-install inside ${NODE_DIR}/node_modules/better-sqlite3"
+  echo "[dry-run] (if still missing and package.json exists) npm --prefix ${NODE_DIR} install-scripts approve better-sqlite3 && npm --prefix ${NODE_DIR} rebuild better-sqlite3"
+  echo "[dry-run] (fallback) node-gyp rebuild --release inside ${NODE_DIR}/node_modules/better-sqlite3"
 elif ! check_better_sqlite3; then
-  echo "INFO: better-sqlite3 failed to load; attempting npm 12 script approval and rebuild."
-  npm --prefix "${NODE_DIR}" install-scripts approve better-sqlite3 || true
-  npm --prefix "${NODE_DIR}" rebuild better-sqlite3 || true
+  sqlite_dir="${NODE_DIR}/node_modules/better-sqlite3"
+  prebuild_bin="${NODE_DIR}/node_modules/.bin/prebuild-install"
+  gyp_bin="${NODE_DIR}/node_modules/.bin/node-gyp"
 
-  if ! check_better_sqlite3; then
-    echo "INFO: Attempting direct prebuild-install/node-gyp rebuild for better-sqlite3."
-    sqlite_dir="${NODE_DIR}/node_modules/better-sqlite3"
-    prebuild_bin="${NODE_DIR}/node_modules/.bin/prebuild-install"
-    gyp_bin="${NODE_DIR}/node_modules/.bin/node-gyp"
-    if [[ -d "${sqlite_dir}" ]]; then
+  echo "INFO: better-sqlite3 native binding missing; attempting prebuild-install."
+  if [[ -d "${sqlite_dir}" && -x "${prebuild_bin}" ]]; then
+    (
+      cd "${sqlite_dir}" || exit 1
+      "${prebuild_bin}"
+    ) || true
+  fi
+
+  if ! check_better_sqlite3 && [[ -f "${NODE_DIR}/package.json" ]]; then
+    echo "INFO: Attempting npm 12 script approval and rebuild for better-sqlite3."
+    npm --prefix "${NODE_DIR}" install-scripts approve better-sqlite3 || true
+    npm --prefix "${NODE_DIR}" rebuild better-sqlite3 || true
+  fi
+
+  if ! check_better_sqlite3 && [[ -d "${sqlite_dir}" ]]; then
+    echo "INFO: Attempting node-gyp rebuild --release for better-sqlite3."
+    if [[ -x "${gyp_bin}" ]]; then
       (
-        cd "${sqlite_dir}"
-        if [[ -x "${prebuild_bin}" ]]; then
-          "${prebuild_bin}" || {
-            if [[ -x "${gyp_bin}" ]]; then
-              "${gyp_bin}" rebuild --release
-            else
-              false
-            fi
-          }
-        elif [[ -x "${gyp_bin}" ]]; then
-          "${gyp_bin}" rebuild --release
-        else
-          false
-        fi
+        cd "${sqlite_dir}" || exit 1
+        "${gyp_bin}" rebuild --release
+      ) || true
+    elif command -v node-gyp >/dev/null 2>&1; then
+      (
+        cd "${sqlite_dir}" || exit 1
+        node-gyp rebuild --release
       ) || true
     fi
   fi
 
   if ! check_better_sqlite3; then
-    echo "ERROR: better-sqlite3 native module could not be loaded from ${NODE_DIR}/node_modules/better-sqlite3." >&2
+    echo "ERROR: better-sqlite3 native binding could not open :memory: from ${sqlite_dir}." >&2
     exit 1
   fi
 fi

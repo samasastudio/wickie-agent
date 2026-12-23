@@ -12,6 +12,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SMOKE_SCRIPT = REPO_ROOT / "scripts" / "smoke-remote.sh"
+INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install-remote-env.sh"
 MIGRATE_SCRIPT = REPO_ROOT / "scripts" / "migrate-from-gcp.sh"
 
 
@@ -24,7 +25,8 @@ class TestSmokeRemoteScript(unittest.TestCase):
         self.node_dir = self.root / "node"
         (self.node_dir / "node_modules" / "better-sqlite3").mkdir(parents=True)
         (self.node_dir / "node_modules" / "better-sqlite3" / "index.js").write_text(
-            "module.exports = { ok: true };\n",
+            "class Database { constructor(name) { this.name = name; } close() {} }\n"
+            "module.exports = Database;\n",
             encoding="utf-8",
         )
         self.seed = self.root / "seed"
@@ -79,6 +81,7 @@ PYTHONPATH={str(REPO_ROOT / "src")} exec {sys.executable} -m wickie_agent.sync "
             "WICKIE_SMOKE_DEFUDDLE_BIN": str(self.defuddle_stub),
             "WICKIE_SMOKE_NODE_DIR": str(self.node_dir),
             "WICKIE_SMOKE_SYNC_CMD": str(self.sync_stub),
+            "WICKIE_SMOKE_PYTHON_BIN": sys.executable,
         }
 
     def tearDown(self) -> None:
@@ -167,6 +170,101 @@ PYTHONPATH={str(REPO_ROOT / "src")} exec {sys.executable} -m wickie_agent.sync "
             check=False,
         )
         self.assertNotEqual(res_private.returncode, 0)
+
+    def test_scripts_are_executable(self) -> None:
+        for script in (SMOKE_SCRIPT, INSTALL_SCRIPT, MIGRATE_SCRIPT):
+            with self.subTest(script=script.name):
+                self.assertTrue(
+                    os.access(script, os.X_OK),
+                    f"{script.name} must be executable",
+                )
+
+    def test_fails_when_better_sqlite3_lazy_binding_throws(self) -> None:
+        (self.node_dir / "node_modules" / "better-sqlite3" / "index.js").write_text(
+            "class Database { constructor() { throw new Error('Could not locate the bindings file.'); } }\n"
+            "module.exports = Database;\n",
+            encoding="utf-8",
+        )
+        res = subprocess.run(
+            [
+                str(SMOKE_SCRIPT),
+                "--vault",
+                str(self.vault),
+                "--baseline-dir",
+                str(self.baseline),
+            ],
+            env=self.base_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("better-sqlite3 native binding failed", res.stderr)
+
+    def test_prefers_venv_python_over_system_python3(self) -> None:
+        fake_venv = self.root / "fake-venv"
+        (fake_venv / "bin").mkdir(parents=True)
+        marker = self.root / "venv-python-used"
+        venv_py = fake_venv / "bin" / "python"
+        venv_py.write_text(
+            f"#!/bin/sh\necho used >> {str(marker)!r}\nexec {sys.executable} \"$@\"\n",
+            encoding="utf-8",
+        )
+        venv_py.chmod(venv_py.stat().st_mode | stat.S_IXUSR)
+
+        env = dict(self.base_env)
+        env.pop("WICKIE_SMOKE_PYTHON_BIN")
+        env["WICKIE_SMOKE_VENV_DIR"] = str(fake_venv)
+
+        res = subprocess.run(
+            [
+                str(SMOKE_SCRIPT),
+                "--vault",
+                str(self.vault),
+                "--baseline-dir",
+                str(self.baseline),
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr + res.stdout)
+        self.assertTrue(marker.is_file(), "Expected smoke-remote.sh to invoke venv python")
+
+
+class TestInstallRemoteEnvScript(unittest.TestCase):
+    def test_help_unknown_flag_and_dry_run_order(self) -> None:
+        help_res = subprocess.run(
+            [str(INSTALL_SCRIPT), "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(help_res.returncode, 0)
+
+        bad_res = subprocess.run(
+            [str(INSTALL_SCRIPT), "--nope"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(bad_res.returncode, 2)
+
+        dry_res = subprocess.run(
+            [str(INSTALL_SCRIPT), "--dry-run"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(dry_res.returncode, 0, msg=dry_res.stderr + dry_res.stdout)
+        self.assertIn(':memory:', dry_res.stdout)
+        self.assertIn('prebuild-install', dry_res.stdout)
+        self.assertIn('package.json exists', dry_res.stdout)
+        self.assertLess(
+            dry_res.stdout.index("prebuild-install"),
+            dry_res.stdout.index("install-scripts approve"),
+        )
 
 
 class TestMigrateFromGcpScript(unittest.TestCase):

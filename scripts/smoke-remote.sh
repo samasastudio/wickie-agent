@@ -4,10 +4,27 @@ set -euo pipefail
 VAULT_PATH="${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}"
 BASELINE_DIR="${WICKIE_BASELINE_GIT_DIR:-/tmp/wickie-baseline.git}"
 NODE_DIR="${WICKIE_SMOKE_NODE_DIR:-${WICKIE_NODE_DIR:-${HOME}/.wickie-node}}"
+VENV_DIR="${WICKIE_SMOKE_VENV_DIR:-${WICKIE_VENV_DIR:-${HOME}/.wickie-venv}}"
+BIN_DIR="${WICKIE_BIN_DIR:-${HOME}/.local/bin}"
 OB_BIN="${WICKIE_SMOKE_OB_BIN:-ob}"
 DEFUDDLE_BIN="${WICKIE_SMOKE_DEFUDDLE_BIN:-defuddle}"
 SYNC_CMD="${WICKIE_SMOKE_SYNC_CMD:-wickie-sync}"
 DRY_RUN=false
+
+if [[ -n "${WICKIE_SMOKE_PYTHON_BIN:-}" ]]; then
+  PYTHON_BIN="${WICKIE_SMOKE_PYTHON_BIN}"
+elif [[ -x "${VENV_DIR}/bin/python" ]]; then
+  PYTHON_BIN="${VENV_DIR}/bin/python"
+else
+  PYTHON_BIN="python3"
+fi
+
+if [[ -d "${BIN_DIR}" ]]; then
+  case ":${PATH}:" in
+    *":${BIN_DIR}:"*) ;;
+    *) export PATH="${PATH}:${BIN_DIR}" ;;
+  esac
+fi
 
 usage() {
   cat >&2 <<'EOF'
@@ -74,7 +91,7 @@ fail_step() {
 if [[ "${DRY_RUN}" == "true" ]]; then
   log_step "[dry-run] vault=${VAULT_PATH} baseline_dir=${BASELINE_DIR} node_dir=${NODE_DIR}"
   log_step "[dry-run] verify executables: ${OB_BIN}, ${DEFUDDLE_BIN}, ${SYNC_CMD}"
-  log_step "[dry-run] verify better-sqlite3 loads from ${NODE_DIR}/node_modules/better-sqlite3"
+  log_step "[dry-run] verify better-sqlite3 native binding opens :memory: from ${NODE_DIR}/node_modules/better-sqlite3"
   log_step "[dry-run] verify OBSIDIAN_AUTH_TOKEN and OBSIDIAN_VAULT_PASSWORD are set (values never printed)"
   log_step "[dry-run] run ${SYNC_CMD} pull --path ${VAULT_PATH} --baseline-dir ${BASELINE_DIR} --ob-bin ${OB_BIN}"
   log_step "[dry-run] assert ${VAULT_PATH}/private and ${VAULT_PATH}/.git do not exist"
@@ -88,8 +105,9 @@ log_step "1/5 Checking toolchain and better-sqlite3"
 command -v "${OB_BIN}" >/dev/null 2>&1 || fail_step "Missing ob binary: ${OB_BIN}"
 command -v "${DEFUDDLE_BIN}" >/dev/null 2>&1 || fail_step "Missing defuddle binary: ${DEFUDDLE_BIN}"
 command -v "${SYNC_CMD}" >/dev/null 2>&1 || fail_step "Missing wickie-sync binary: ${SYNC_CMD}"
-node -e 'require(process.argv[1])' "${NODE_DIR}/node_modules/better-sqlite3" >/dev/null 2>&1 \
-  || fail_step "better-sqlite3 failed to load from ${NODE_DIR}/node_modules/better-sqlite3"
+node -e 'const Database = require(process.argv[1]); const db = new Database(":memory:"); db.close();' \
+  "${NODE_DIR}/node_modules/better-sqlite3" >/dev/null 2>&1 \
+  || fail_step "better-sqlite3 native binding failed to open :memory: from ${NODE_DIR}/node_modules/better-sqlite3"
 
 log_step "2/5 Checking required credential env vars (presence only)"
 if [[ -z "${OBSIDIAN_AUTH_TOKEN:-}" ]]; then
@@ -116,7 +134,7 @@ fi
 log_step "OK: private/ absent and no .git inside vault."
 
 log_step "4/5 Inspecting Inbox mtimes and running wickie-sync check"
-python3 - "${VAULT_PATH}" <<'PY'
+"${PYTHON_BIN}" - "${VAULT_PATH}" <<'PY'
 import sys
 import time
 from pathlib import Path
@@ -136,7 +154,7 @@ PY
 
 for wf in enrich compile lint; do
   check_out="$("${SYNC_CMD}" check "${wf}" --path "${VAULT_PATH}" --format json)"
-  python3 -c 'import json, sys; data = json.loads(sys.argv[1]); assert "should_run" in data' "${check_out}" \
+  "${PYTHON_BIN}" -c 'import json, sys; data = json.loads(sys.argv[1]); assert "should_run" in data' "${check_out}" \
     || fail_step "wickie-sync check ${wf} did not return valid JSON with should_run."
 done
 log_step "OK: wickie-sync check enrich/compile/lint returned valid JSON."
@@ -157,7 +175,7 @@ printf -- '- [ ] Keep intact\n' > "${SCRATCH_VAULT}/todo.md"
 printf '# Index\n\n- [[index]]\n' > "${SCRATCH_VAULT}/wiki/index.md"
 printf '# Memory\n\nSeed.\n' > "${SCRATCH_VAULT}/wiki/_wickie-memory.md"
 
-python3 - "${SCRATCH_VAULT}" "${SCRATCH_BASE}" <<'PY'
+"${PYTHON_BIN}" - "${SCRATCH_VAULT}" "${SCRATCH_BASE}" <<'PY'
 import sys
 from pathlib import Path
 from wickie_agent.sync.gate import collect_wiki_lint_signatures

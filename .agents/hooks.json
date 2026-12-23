@@ -2,7 +2,7 @@
   "wickie-fresnel-guardrail": {
     "PreToolUse": [
       {
-        "matcher": "read_file|write_file|edit_file|run_command",
+        "matcher": "read_file|view_file|write_file|write_to_file|edit_file|replace_file_content|run_command",
         "hooks": [
           {
             "type": "command",
