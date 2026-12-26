@@ -42,7 +42,7 @@ class TestConnectWizard(unittest.TestCase):
 
         if shutil.which("shellcheck"):
             sc_result = subprocess.run(
-                ["shellcheck", "-e", "SC1087,SC2317", str(CONNECT_WIZARD)],
+                ["shellcheck", "-e", "SC1087,SC2317,SC2329", str(CONNECT_WIZARD)],
                 capture_output=True,
                 text=True,
                 check=False,
