@@ -23,9 +23,15 @@ else
   fi
 fi
 
-echo "==> 2/5 Bash syntax (bash -n)"
+echo "==> 2/5 Bash syntax & executable bits (bash -n)"
+for script in scripts/*.sh; do
+  if [[ ! -x "${script}" ]]; then
+    echo "ERROR: ${script} is missing executable bit (+x)." >&2
+    exit 1
+  fi
+done
 bash -n scripts/*.sh
-echo "OK: bash -n scripts/*.sh"
+echo "OK: executable bits + bash -n scripts/*.sh"
 
 echo "==> 3/5 ShellCheck"
 if command -v shellcheck >/dev/null 2>&1; then
