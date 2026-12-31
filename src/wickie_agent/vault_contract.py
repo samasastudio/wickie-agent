@@ -9,9 +9,16 @@ import yaml
 
 LIVE_VAULT_NAME = "fresnel-wiki"
 DEFAULT_VAULT_PATH = "/var/lib/fresnel/fresnel-wiki"
+DEFAULT_REMOTE_VAULT_PATH = "/tmp/fresnel-wiki"
+DEFAULT_BASELINE_GIT_DIR = "/tmp/wickie-baseline.git"
+REMOTE_DEVICE_NAME = "wickie-remote-agy"
 VAULT_PATH_ENV_VAR = "FRESNEL_VAULT_PATH"
 SETTLE_SECONDS_ENV_VAR = "FRESNEL_SETTLE_SECONDS"
 DEFAULT_SETTLE_SECONDS = 300
+
+OB_AUTH_TOKEN_ENV_VAR = "OBSIDIAN_AUTH_TOKEN"
+OB_VAULT_PASSWORD_ENV_VAR = "OBSIDIAN_VAULT_PASSWORD"
+OB_VAULT_NAME_ENV_VAR = "OBSIDIAN_VAULT_NAME"
 
 INBOX_DIR = "inbox"
 SOURCES_DIR = "sources"
@@ -21,6 +28,12 @@ DAILY_DIR = "daily"
 TAG_REGISTRY_FILE = "tags.md"
 CHANGELOG_FILE = "log.md"
 TODO_FILE = "todo.md"
+MEMORY_FILE = "wiki/_wickie-memory.md"
+MEMORY_CHAR_LIMIT = 2200
+
+OB_SYNC_EXCLUDED_FOLDERS = PRIVATE_ZONE_DIR
+OB_SYNC_FILE_TYPES = "image,audio,video,pdf,unsupported"
+OB_SYNC_CONFIGS = ""
 
 ENRICHMENT_FRONTMATTER_KEYS = frozenset(
     {
@@ -173,3 +186,46 @@ def parse_registered_tags(text: str) -> frozenset[str]:
                 tags.add(candidate)
 
     return frozenset(tags)
+
+
+def validate_non_destructive_enrichment(
+    original_text: str,
+    proposed_text: str,
+) -> str | None:
+    """Validate that Enrichment keeps non-allowlisted frontmatter and prose intact."""
+    orig_fm, orig_body, orig_err = split_frontmatter(original_text)
+    if orig_err is not None:
+        return f"Cannot verify Enrichment on malformed original frontmatter: {orig_err}"
+
+    new_fm, new_body, new_err = split_frontmatter(proposed_text)
+    if new_err is not None:
+        return f"Proposed Enrichment has invalid frontmatter: {new_err}"
+
+    for key, orig_val in orig_fm.items():
+        if key not in ENRICHMENT_FRONTMATTER_KEYS:
+            if key not in new_fm or new_fm[key] != orig_val:
+                return (
+                    f"Non-Enrichment frontmatter key '{key}' must be preserved unchanged."
+                )
+
+    disallowed_new_keys = sorted(
+        set(new_fm.keys()) - set(orig_fm.keys()) - ENRICHMENT_FRONTMATTER_KEYS
+    )
+    if disallowed_new_keys:
+        joined = ", ".join(disallowed_new_keys)
+        return (
+            f"Frontmatter keys outside the Enrichment allowlist are blocked: {joined}."
+        )
+
+    orig_prose, _, orig_rel_err = extract_original_prose(orig_body)
+    if orig_rel_err is not None:
+        return orig_rel_err
+
+    new_prose, _, new_rel_err = extract_original_prose(new_body)
+    if new_rel_err is not None:
+        return new_rel_err
+
+    if orig_prose != new_prose:
+        return "Enrichment must preserve original human body prose byte-for-byte."
+
+    return None

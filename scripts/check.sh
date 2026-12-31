@@ -37,8 +37,11 @@ echo "==> 3/5 ShellCheck"
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck \
     scripts/bootstrap-vm.sh \
-    scripts/wickie-trigger.sh \
+    scripts/install-remote-env.sh \
+    scripts/migrate-from-gcp.sh \
     scripts/smoke-live.sh \
+    scripts/smoke-remote.sh \
+    scripts/wickie-trigger.sh \
     scripts/check.sh
   # SC1087, SC2317, and SC2329 (ShellCheck 0.10+ unused helper functions) occur strictly inside the verbatim /wizard template.sh library above # STAGES:.
   shellcheck -e SC1087,SC2317,SC2329 \

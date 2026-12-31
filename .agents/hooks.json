@@ -1,0 +1,16 @@
+{
+  "wickie-fresnel-guardrail": {
+    "PreToolUse": [
+      {
+        "matcher": "read_file|view_file|write_file|write_to_file|edit_file|replace_file_content|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x \"$HOME/.wickie-venv/bin/wickie-hook\" ]; then \"$HOME/.wickie-venv/bin/wickie-hook\"; elif command -v wickie-hook >/dev/null 2>&1; then wickie-hook; elif [ -z \"${FRESNEL_VAULT_PATH:-}\" ] && [ ! -d \"/tmp/fresnel-wiki\" ]; then printf '{\"decision\":\"allow\"}\\n'; elif command -v python3 >/dev/null 2>&1; then PYTHONPATH=\"${PWD}/src${PYTHONPATH:+:$PYTHONPATH}\" python3 -m wickie_agent.guardrail.agy_hook; else printf '{\"decision\":\"deny\",\"reason\":\"Wickie guardrail active without python3 or wickie-hook\"}\\n'; fi",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

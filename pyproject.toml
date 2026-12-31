@@ -13,6 +13,8 @@ dependencies = [
 
 [project.scripts]
 wickie-lint = "wickie_agent.lint.cli:main"
+wickie-sync = "wickie_agent.sync.cli:main"
+wickie-hook = "wickie_agent.guardrail.agy_hook:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

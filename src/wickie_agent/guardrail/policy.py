@@ -13,17 +13,17 @@ from wickie_agent.vault_contract import (
     CHANGELOG_FILE,
     DAILY_DIR,
     DEFAULT_SETTLE_SECONDS,
-    ENRICHMENT_FRONTMATTER_KEYS,
     INBOX_DIR,
+    MEMORY_CHAR_LIMIT,
+    MEMORY_FILE,
     PRIVATE_ZONE_DIR,
     SOURCES_DIR,
     TAG_REGISTRY_FILE,
     TODO_FILE,
     VAULT_PATH_ENV_VAR,
     WIKISPACE_DIR,
-    extract_original_prose,
     parse_registered_tags,
-    split_frontmatter,
+    validate_non_destructive_enrichment,
 )
 
 
@@ -97,6 +97,15 @@ SAFE_READ_ONLY_SHELL_COMMANDS = frozenset(
         "file",
         "defuddle",
         "wickie-lint",
+    }
+)
+ALLOWED_WICKIE_SHELL_COMMANDS = frozenset({"wickie-sync"})
+ALLOWED_WICKIE_MODULES = frozenset(
+    {
+        "wickie_agent.lint",
+        "wickie_agent.lint.cli",
+        "wickie_agent.sync",
+        "wickie_agent.sync.cli",
     }
 )
 
@@ -223,43 +232,9 @@ def _validate_non_destructive_enrichment(
     original_text: str,
     proposed_text: str,
 ) -> PolicyDecision | None:
-    orig_fm, orig_body, orig_err = split_frontmatter(original_text)
-    if orig_err is not None:
-        return block(f"Cannot verify Enrichment on malformed original frontmatter: {orig_err}")
-
-    new_fm, new_body, new_err = split_frontmatter(proposed_text)
-    if new_err is not None:
-        return block(f"Proposed Enrichment has invalid frontmatter: {new_err}")
-
-    for key, orig_val in orig_fm.items():
-        if key not in ENRICHMENT_FRONTMATTER_KEYS:
-            if key not in new_fm or new_fm[key] != orig_val:
-                return block(
-                    f"Non-Enrichment frontmatter key '{key}' must be preserved unchanged."
-                )
-
-    disallowed_new_keys = sorted(
-        set(new_fm.keys()) - set(orig_fm.keys()) - ENRICHMENT_FRONTMATTER_KEYS
-    )
-    if disallowed_new_keys:
-        joined = ", ".join(disallowed_new_keys)
-        return block(
-            f"Frontmatter keys outside the Enrichment allowlist are blocked: {joined}."
-        )
-
-    orig_prose, _, orig_rel_err = extract_original_prose(orig_body)
-    if orig_rel_err is not None:
-        return block(orig_rel_err)
-
-    new_prose, _, new_rel_err = extract_original_prose(new_body)
-    if new_rel_err is not None:
-        return block(new_rel_err)
-
-    if orig_prose != new_prose:
-        return block(
-            "Enrichment must preserve original human body prose byte-for-byte."
-        )
-
+    err = validate_non_destructive_enrichment(original_text, proposed_text)
+    if err is not None:
+        return block(err)
     return None
 
 
@@ -499,15 +474,37 @@ def _command_targets_fresnel(
     return any(_text_references_fresnel(token, vault_root) for token in tokens)
 
 
-def _is_lint_cli_invocation(tokens: list[str]) -> bool:
+def _is_wickie_cli_invocation(tokens: list[str]) -> bool:
     if len(tokens) < 3:
         return False
     executable = Path(tokens[0]).name
     return (
         executable in {"python", "python3"}
         and tokens[1] == "-m"
-        and tokens[2] in {"wickie_agent.lint", "wickie_agent.lint.cli"}
+        and tokens[2] in ALLOWED_WICKIE_MODULES
     )
+
+
+def _evaluate_memory_mutation(
+    tool_name: str,
+    resolved: Path,
+    args: dict[str, Any],
+) -> PolicyDecision:
+    if tool_name in DELETE_TOOLS:
+        return block(f"Deleting Wickie memory '{MEMORY_FILE}' is blocked.")
+
+    existing_text = resolved.read_text(encoding="utf-8") if resolved.exists() else None
+    proposed_text, err = _compute_proposed_text(tool_name, existing_text, args)
+    if err is not None or proposed_text is None:
+        return block(err or "Unable to validate Wickie memory update.")
+
+    if len(proposed_text) > MEMORY_CHAR_LIMIT:
+        return block(
+            f"Wickie memory '{MEMORY_FILE}' exceeds the {MEMORY_CHAR_LIMIT}-character "
+            f"limit ({len(proposed_text)} chars)."
+        )
+
+    return approve()
 
 
 def _evaluate_shell_tool(args: dict[str, Any], vault_root: Path) -> PolicyDecision:
@@ -539,10 +536,13 @@ def _evaluate_shell_tool(args: dict[str, Any], vault_root: Path) -> PolicyDecisi
         )
 
     executable = Path(tokens[0]).name
-    if executable in SAFE_READ_ONLY_SHELL_COMMANDS:
+    if (
+        executable in SAFE_READ_ONLY_SHELL_COMMANDS
+        or executable in ALLOWED_WICKIE_SHELL_COMMANDS
+    ):
         return approve()
 
-    if _is_lint_cli_invocation(tokens):
+    if _is_wickie_cli_invocation(tokens):
         return approve()
 
     return block(
@@ -604,6 +604,8 @@ def evaluate_tool_call(
             return block(err or f"Path '{raw_path}' escapes the Fresnel vault root.")
 
         if _is_inside_subdir(resolved, vault_root, WIKISPACE_DIR):
+            if resolved.relative_to(vault_root).as_posix() == MEMORY_FILE:
+                return _evaluate_memory_mutation(tool_name, resolved, args)
             return approve()
 
         if _is_inside_subdir(resolved, vault_root, INBOX_DIR):
