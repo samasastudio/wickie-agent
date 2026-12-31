@@ -23,9 +23,15 @@ else
   fi
 fi
 
-echo "==> 2/5 Bash syntax (bash -n)"
+echo "==> 2/5 Bash syntax & executable bits (bash -n)"
+for script in scripts/*.sh; do
+  if [[ ! -x "${script}" ]]; then
+    echo "ERROR: ${script} is missing executable bit (+x)." >&2
+    exit 1
+  fi
+done
 bash -n scripts/*.sh
-echo "OK: bash -n scripts/*.sh"
+echo "OK: executable bits + bash -n scripts/*.sh"
 
 echo "==> 3/5 ShellCheck"
 if command -v shellcheck >/dev/null 2>&1; then
@@ -37,8 +43,8 @@ if command -v shellcheck >/dev/null 2>&1; then
     scripts/smoke-remote.sh \
     scripts/wickie-trigger.sh \
     scripts/check.sh
-  # SC1087 and SC2317 occur strictly inside the verbatim /wizard template.sh library above # STAGES:.
-  shellcheck -e SC1087,SC2317 \
+  # SC1087, SC2317, and SC2329 (ShellCheck 0.10+ unused helper functions) occur strictly inside the verbatim /wizard template.sh library above # STAGES:.
+  shellcheck -e SC1087,SC2317,SC2329 \
     scripts/cutover-wizard.sh \
     scripts/connect-wizard.sh
   echo "OK: shellcheck"

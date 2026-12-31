@@ -55,7 +55,7 @@ def run_shellcheck_if_installed(
             raise AssertionError("shellcheck is required when CI=true")
         return None
     return subprocess.run(
-        ["shellcheck", "-e", "SC1087,SC2317", str(script_path)],
+        ["shellcheck", "-e", "SC1087,SC2317,SC2329", str(script_path)],
         capture_output=True,
         text=True,
         check=False,

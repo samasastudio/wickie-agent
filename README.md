@@ -19,6 +19,7 @@ Wickie runs on Hermes Agent with a dedicated `wickie` profile, bounded 2,200-cha
 - `infra/terraform/`: GCP Compute Engine VM (`e2-small` Ubuntu 24.04 LTS), zero-public-inbound VPC with optional IAP SSH, keyless Service Account, and Secret Manager containers.
 - `scripts/` and `systemd/`: Idempotent VM bootstrap (`bootstrap-vm.sh`), remote trigger (`wickie-trigger.sh`), live smoke harness (`smoke-live.sh`), cutover wizard (`cutover-wizard.sh`), post-reboot connection wizard (`connect-wizard.sh`), and `systemd` service/timer units.
 - `vault-starter/`: Minimal non-Git Fresnel starter skeleton and vault contract notes.
+- `.agents/environment.json`: Remote Antigravity container setup via `scripts/install-remote-env.sh` (installs `wickie-agent`, `obsidian-headless`/`ob`, and `defuddle`; see `docs/remote-antigravity-setup.md`).
 
 ## Running Tests
 
