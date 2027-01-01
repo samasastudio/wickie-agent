@@ -44,6 +44,8 @@ Or run only the Python `unittest` suite (depends only on Python 3.12+ stdlib and
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
+Enable the local staged-file secret-hygiene pre-commit hook with `git config core.hooksPath .githooks`.
+
 ## Setup and Operations
 
 See [docs/remote-antigravity-setup.md](docs/remote-antigravity-setup.md) to attach `wickie-agent` (`master`) and `samasastudio/profile-site` to a Remote Antigravity Project, configure `OBSIDIAN_*` and optional `FRESNEL_PUBLISH_REPO` variables, run `./scripts/smoke-remote.sh`, and enable the three staggered Cloud Automations.
