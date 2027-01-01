@@ -14,6 +14,13 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from wickie_agent.lint.checker import lint_vault
+from wickie_agent.sync.curate import (
+    curate_wiki_page,
+    parse_bool_or_clear,
+    parse_positive_int_or_clear,
+    parse_slug_or_clear,
+    parse_text_or_clear,
+)
 from wickie_agent.sync.gate import (
     SYNC_MODES,
     SyncMode,
@@ -43,6 +50,8 @@ from wickie_agent.vault_contract import (
     SOURCES_DIR,
     VAULT_PATH_ENV_VAR,
     WIKISPACE_DIR,
+    is_curatable_wiki_page,
+    is_wiki_page_published,
     split_frontmatter,
     validate_non_destructive_enrichment,
 )
@@ -434,8 +443,62 @@ def _cmd_rm_wiki(args: argparse.Namespace) -> int:
     if not target.is_file():
         print(f"Wiki file not found: {rel}", file=sys.stderr)
         return 1
+    if is_curatable_wiki_page(rel):
+        fm, _, err = split_frontmatter(target.read_text(encoding="utf-8"))
+        if err is not None:
+            print(
+                f"Refusing to delete Wiki Page '{rel}' with malformed frontmatter ({err}). "
+                "Fix frontmatter and opt out with 'publish: false' via Obsidian or "
+                "'wickie-sync curate' first.",
+                file=sys.stderr,
+            )
+            return 1
+        if is_wiki_page_published(rel, fm):
+            print(
+                f"Refusing to delete published Wiki Page '{rel}'. "
+                "Opt out with 'publish: false' via Obsidian or 'wickie-sync curate' first.",
+                file=sys.stderr,
+            )
+            return 1
     target.unlink()
     print(f"Removed {rel}")
+    return 0
+
+
+def _cmd_curate(args: argparse.Namespace) -> int:
+    updates: dict[str, Any] = {}
+    if args.publish is not None:
+        updates["publish"] = parse_bool_or_clear(args.publish, "--publish")
+    if args.spotlight is not None:
+        updates["spotlight"] = parse_bool_or_clear(args.spotlight, "--spotlight")
+    if args.spotlight_order is not None:
+        updates["spotlightOrder"] = parse_positive_int_or_clear(
+            args.spotlight_order,
+            "--spotlight-order",
+        )
+    if args.slug is not None:
+        updates["slug"] = parse_slug_or_clear(args.slug)
+    if args.summary is not None:
+        updates["summary"] = parse_text_or_clear(args.summary)
+    if args.spotlight_asset is not None:
+        updates["spotlightAsset"] = parse_text_or_clear(args.spotlight_asset)
+
+    payload = curate_wiki_page(
+        args.path,
+        args.rel_path,
+        updates,
+        dry_run=args.dry_run,
+    )
+    prefix = "OK (dry-run, curate)" if args.dry_run else "OK (curate)"
+    action_label = "would update" if args.dry_run else "updated"
+    if not payload["changed"]:
+        summary_line = f"{prefix}: no curation changes needed for {payload['path']}."
+    else:
+        summary_line = (
+            f"{prefix}: {action_label} {payload['path']} "
+            f"(set={payload['updated_keys']}, cleared={payload['cleared_keys']})."
+        )
+    _emit(payload, output_format=args.format, text_lines=[summary_line])
     return 0
 
 
@@ -490,6 +553,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_grad.add_argument("--baseline-dir", type=Path, default=_default_baseline_dir())
     p_grad.add_argument("--settle-seconds", type=int, default=_default_settle_seconds())
 
+    p_curate = sub.add_parser(
+        "curate",
+        help="Update only allowlisted curation frontmatter keys on a Wiki Page.",
+    )
+    p_curate.add_argument("rel_path", help="Vault-relative path to a curatable Wiki Page.")
+    p_curate.add_argument("--publish", help="true, false, or clear")
+    p_curate.add_argument("--spotlight", help="true, false, or clear")
+    p_curate.add_argument("--spotlight-order", help="Positive integer (>= 1) or clear")
+    p_curate.add_argument("--slug", help="Kebab-case URL override or clear")
+    p_curate.add_argument("--summary", help="Editorial summary deck or clear")
+    p_curate.add_argument(
+        "--spotlight-asset",
+        help="Vault-relative asset path within Publish Boundary or clear",
+    )
+    p_curate.add_argument("--path", type=Path, default=_default_vault_path())
+    p_curate.add_argument("--baseline-dir", type=Path, default=_default_baseline_dir())
+    p_curate.add_argument("--dry-run", action="store_true")
+    p_curate.add_argument("--format", choices=("text", "json"), default="text")
+
     p_rm = sub.add_parser("rm-wiki", help="Remove an obsolete file inside wiki/.")
     p_rm.add_argument("rel_path", help="Vault-relative path inside wiki/.")
     p_rm.add_argument("--path", type=Path, default=_default_vault_path())
@@ -506,6 +588,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "diff": _cmd_diff,
         "push": _cmd_push,
         "graduate": _cmd_graduate,
+        "curate": _cmd_curate,
         "rm-wiki": _cmd_rm_wiki,
     }
     try:

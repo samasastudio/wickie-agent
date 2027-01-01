@@ -87,7 +87,7 @@ class TestSyncGate(unittest.TestCase):
     def test_universal_blocks_private_protected_symlinks_git_and_source_deletes(
         self,
     ) -> None:
-        for mode in ("query", "enrich", "compile", "lint"):
+        for mode in ("query", "enrich", "compile", "lint", "curate"):
             with self.subTest(mode=mode, case="private_dir"):
                 meta = self._record()
                 pdir = self.vault / "private"
@@ -287,7 +287,10 @@ class TestSyncGate(unittest.TestCase):
         (self.vault / "wiki" / "index.md").write_text(orig_idx, encoding="utf-8")
 
     def test_compile_mode_surfaces(self) -> None:
-        (self.vault / "wiki" / "old.md").write_text("# Old\n\nDelete me.\n", encoding="utf-8")
+        (self.vault / "wiki" / "old.md").write_text(
+            "---\npublish: false\n---\n\n# Old\n\nDelete me.\n",
+            encoding="utf-8",
+        )
         meta = self._record()
 
         (self.vault / "wiki" / "essay.md").write_text(

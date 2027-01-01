@@ -59,3 +59,18 @@ _Avoid_: taxonomy, label list
 **Changelog**:
 The append-only chronological record of Wickie's ingestion, compilation, and maintenance actions across Fresnel.
 _Avoid_: audit log, git history
+
+### Publishing & Public Field Notes
+
+**Field Note**:
+A public essay or interactive visual piece published on `profile-site` from an eligible Wiki Page in Fresnel.
+_Avoid_: blog post, raw note, research doc
+
+**Spotlight**:
+A Field Note promoted into the primary visual showcase on `/field-notes`, pairing editorial framing with a featured graphic display, interactive visualization, or canvas board. Every Spotlight is a Field Note.
+_Avoid_: hero banner, separate artifact, gallery card
+
+**Publish Boundary**:
+The deterministic filter controlling which Fresnel content may be published, limiting export strictly to non-system Wiki Pages not opted out of publishing and their referenced assets, while permanently excluding the Private Zone, Inbox, Sources, and internal maintenance files.
+_Avoid_: public folder, sync mirror, publish allowlist
+

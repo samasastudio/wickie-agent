@@ -1,0 +1,45 @@
+filters:
+  and:
+    - 'file.inFolder("wiki")'
+    - 'file.ext == "md"'
+    - '!file.inFolder("wiki/assets")'
+    - 'file.path != "wiki/index.md"'
+    - 'file.path != "wiki/_wickie-memory.md"'
+    - '!file.path.startsWith("wiki/lint-report-")'
+    - '!file.name.lower().endsWith(".html.md")'
+
+properties:
+  note.publish:
+    displayName: "Publish"
+  note.spotlight:
+    displayName: "Spotlight"
+  note.spotlightOrder:
+    displayName: "Spotlight Order"
+  note.slug:
+    displayName: "Slug"
+  note.spotlightAsset:
+    displayName: "Spotlight Asset"
+  note.summary:
+    displayName: "Summary"
+  note.tags:
+    displayName: "Tags"
+
+views:
+  - type: table
+    name: "Public Field Notes"
+    sort:
+      - property: spotlight
+        direction: DESC
+      - property: spotlightOrder
+        direction: ASC
+      - property: file.name
+        direction: ASC
+    order:
+      - file.name
+      - publish
+      - spotlight
+      - spotlightOrder
+      - slug
+      - spotlightAsset
+      - summary
+      - tags

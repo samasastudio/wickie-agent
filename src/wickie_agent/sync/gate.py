@@ -11,21 +11,29 @@ from typing import Any, Literal
 from wickie_agent.lint.checker import lint_vault
 from wickie_agent.sync.snapshot import BaselineMetadata, BaselineSnapshot, VaultDiff
 from wickie_agent.vault_contract import (
+    AUTONOMOUS_FROZEN_CURATION_KEYS,
     CHANGELOG_FILE,
     DEFAULT_SETTLE_SECONDS,
     INBOX_DIR,
     MEMORY_CHAR_LIMIT,
     MEMORY_FILE,
     PRIVATE_ZONE_DIR,
+    PUBLIC_FIELD_NOTES_BASE_FILE,
     SOURCES_DIR,
     TAG_REGISTRY_FILE,
     WIKISPACE_DIR,
+    is_curatable_wiki_page,
+    is_wiki_page_published,
     parse_registered_tags,
+    resolve_note_slug,
+    split_frontmatter,
+    validate_curation_frontmatter_edit,
     validate_non_destructive_enrichment,
+    yaml_values_strictly_equal,
 )
 
-SyncMode = Literal["query", "enrich", "compile", "lint"]
-SYNC_MODES: tuple[SyncMode, ...] = ("query", "enrich", "compile", "lint")
+SyncMode = Literal["query", "enrich", "compile", "lint", "curate"]
+SYNC_MODES: tuple[SyncMode, ...] = ("query", "enrich", "compile", "lint", "curate")
 
 
 @dataclass(frozen=True)
@@ -566,7 +574,9 @@ def _check_path_for_mode(
 
     if mode == "compile":
         if _is_under_dir(rel_path, WIKISPACE_DIR):
-            return []
+            return _check_wiki_publish_boundary_freeze(
+                rel_path, diff, vault_root, snapshot
+            )
         if rel_path == CHANGELOG_FILE:
             return _check_changelog(vault_root, rel_path, diff, snapshot)
         return [
@@ -579,7 +589,9 @@ def _check_path_for_mode(
 
     if mode == "lint":
         if _is_under_dir(rel_path, WIKISPACE_DIR):
-            return []
+            return _check_wiki_publish_boundary_freeze(
+                rel_path, diff, vault_root, snapshot
+            )
         if rel_path == TAG_REGISTRY_FILE:
             return _check_tags_registry(vault_root, rel_path, diff, snapshot)
         if rel_path == CHANGELOG_FILE:
@@ -592,6 +604,29 @@ def _check_path_for_mode(
             )
         ]
 
+    if mode == "curate":
+        if rel_path == CHANGELOG_FILE:
+            return _check_changelog(vault_root, rel_path, diff, snapshot)
+        if rel_path == PUBLIC_FIELD_NOTES_BASE_FILE:
+            if rel_path in diff.deleted:
+                return [
+                    GateViolation(
+                        path=rel_path,
+                        code="curate_delete_blocked",
+                        message=f"Deleting '{PUBLIC_FIELD_NOTES_BASE_FILE}' is blocked in 'curate' mode.",
+                    )
+                ]
+            return []
+        if _is_under_dir(rel_path, WIKISPACE_DIR):
+            return _check_curate_wiki_mutation(rel_path, diff, vault_root, snapshot)
+        return [
+            GateViolation(
+                path=rel_path,
+                code="disallowed_in_mode",
+                message=f"Path '{rel_path}' is outside the 'curate' mode allowlist.",
+            )
+        ]
+
     return [
         GateViolation(
             path=rel_path,
@@ -599,6 +634,298 @@ def _check_path_for_mode(
             message=f"Unsupported sync mode '{mode}'.",
         )
     ]
+
+
+def _check_wiki_publish_boundary_freeze(
+    rel_path: str,
+    diff: VaultDiff,
+    vault_root: Path,
+    snapshot: BaselineSnapshot,
+) -> list[GateViolation]:
+    if not is_curatable_wiki_page(rel_path):
+        return []
+
+    if rel_path in diff.deleted:
+        baseline_text = snapshot.read_baseline_text(rel_path)
+        if baseline_text is None:
+            return [
+                GateViolation(
+                    path=rel_path,
+                    code="published_page_deleted",
+                    message=(
+                        f"Missing baseline for deleted Wiki Page '{rel_path}'; "
+                        "blocking fail-closed."
+                    ),
+                )
+            ]
+        base_fm, _, base_err = split_frontmatter(baseline_text)
+        if base_err is not None or is_wiki_page_published(rel_path, base_fm):
+            return [
+                GateViolation(
+                    path=rel_path,
+                    code="published_page_deleted",
+                    message=(
+                        f"Autonomous modes cannot delete or rename published Wiki Page "
+                        f"'{rel_path}'. Opt out with 'publish: false' via Obsidian or "
+                        "'wickie-sync curate' first."
+                    ),
+                )
+            ]
+        return []
+
+    try:
+        current_text = (vault_root / rel_path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [
+            GateViolation(
+                path=rel_path,
+                code="curation_metadata_frozen",
+                message=f"Unable to read Wiki Page '{rel_path}' for Publish Boundary check: {exc}",
+            )
+        ]
+
+    cur_fm, _, cur_err = split_frontmatter(current_text)
+    if cur_err is not None:
+        return [
+            GateViolation(
+                path=rel_path,
+                code="curation_metadata_frozen",
+                message=(
+                    f"Malformed frontmatter in '{rel_path}' blocks Publish Boundary "
+                    f"verification: {cur_err}"
+                ),
+            )
+        ]
+
+    if rel_path in diff.added:
+        frozen_present = sorted(set(cur_fm.keys()) & AUTONOMOUS_FROZEN_CURATION_KEYS)
+        return [
+            GateViolation(
+                path=rel_path,
+                code="curation_metadata_frozen",
+                message=(
+                    f"Autonomous modes cannot set frozen curation key '{key}' on new "
+                    f"Wiki Page '{rel_path}'."
+                ),
+            )
+            for key in frozen_present
+        ]
+
+    baseline_text = snapshot.read_baseline_text(rel_path)
+    if baseline_text is None:
+        return [
+            GateViolation(
+                path=rel_path,
+                code="curation_metadata_frozen",
+                message=(
+                    f"Missing baseline content for modified Wiki Page '{rel_path}'; "
+                    "blocking fail-closed."
+                ),
+            )
+        ]
+
+    base_fm, _, base_err = split_frontmatter(baseline_text)
+    if base_err is not None:
+        return [
+            GateViolation(
+                path=rel_path,
+                code="curation_metadata_frozen",
+                message=(
+                    f"Malformed baseline frontmatter in '{rel_path}' blocks Publish Boundary "
+                    f"verification: {base_err}"
+                ),
+            )
+        ]
+
+    violations: list[GateViolation] = []
+    base_has_publish = "publish" in base_fm
+    cur_has_publish = "publish" in cur_fm
+    publish_changed = (base_has_publish != cur_has_publish) or (
+        base_has_publish
+        and not yaml_values_strictly_equal(base_fm["publish"], cur_fm["publish"])
+    )
+    became_published = (not is_wiki_page_published(rel_path, base_fm)) and (
+        is_wiki_page_published(rel_path, cur_fm)
+    )
+    if publish_changed or became_published:
+        violations.append(
+            GateViolation(
+                path=rel_path,
+                code="publish_state_frozen",
+                message=(
+                    f"Autonomous modes cannot change publish state on '{rel_path}'. "
+                    "Use Obsidian Properties or 'wickie-sync curate' instead."
+                ),
+            )
+        )
+
+    for key in sorted(AUTONOMOUS_FROZEN_CURATION_KEYS - {"publish"}):
+        base_has = key in base_fm
+        cur_has = key in cur_fm
+        if (base_has != cur_has) or (
+            base_has and not yaml_values_strictly_equal(base_fm[key], cur_fm[key])
+        ):
+            violations.append(
+                GateViolation(
+                    path=rel_path,
+                    code="curation_metadata_frozen",
+                    message=(
+                        f"Autonomous modes cannot add, change, or remove frozen curation "
+                        f"key '{key}' on '{rel_path}'."
+                    ),
+                )
+            )
+
+    return violations
+
+
+def _check_curate_wiki_mutation(
+    rel_path: str,
+    diff: VaultDiff,
+    vault_root: Path,
+    snapshot: BaselineSnapshot,
+) -> list[GateViolation]:
+    if rel_path in diff.deleted:
+        return [
+            GateViolation(
+                path=rel_path,
+                code="curate_delete_blocked",
+                message=f"Deleting '{rel_path}' is blocked in 'curate' mode.",
+            )
+        ]
+    if not is_curatable_wiki_page(rel_path):
+        return [
+            GateViolation(
+                path=rel_path,
+                code="disallowed_in_mode",
+                message=(
+                    f"Path '{rel_path}' is not a curatable Wiki Page and cannot be edited "
+                    "in 'curate' mode."
+                ),
+            )
+        ]
+    if rel_path in diff.added:
+        return [
+            GateViolation(
+                path=rel_path,
+                code="curate_create_blocked",
+                message=f"Creating new Wiki Page '{rel_path}' is blocked in 'curate' mode.",
+            )
+        ]
+
+    baseline_text = snapshot.read_baseline_text(rel_path)
+    if baseline_text is None:
+        return [
+            GateViolation(
+                path=rel_path,
+                code="curate_frontmatter_violation",
+                message=f"Missing baseline content for Wiki Page '{rel_path}'.",
+            )
+        ]
+    try:
+        current_text = (vault_root / rel_path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [
+            GateViolation(
+                path=rel_path,
+                code="curate_frontmatter_violation",
+                message=f"Unable to read Wiki Page '{rel_path}': {exc}",
+            )
+        ]
+
+    err = validate_curation_frontmatter_edit(
+        baseline_text,
+        current_text,
+        vault_root=vault_root,
+    )
+    if err is not None:
+        return [
+            GateViolation(
+                path=rel_path,
+                code="curate_frontmatter_violation",
+                message=err,
+            )
+        ]
+    return []
+
+
+def _check_curate_slug_uniqueness(
+    vault_root: Path,
+    diff: VaultDiff,
+) -> list[GateViolation]:
+    if not diff.modified:
+        return []
+    modified_set = set(diff.modified)
+    wiki_root = vault_root / WIKISPACE_DIR
+    if not wiki_root.is_dir():
+        return []
+
+    published_slugs: dict[str, list[str]] = {}
+    explicit_slugs: dict[str, list[str]] = {}
+
+    for path in sorted(wiki_root.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        rel = path.relative_to(vault_root).as_posix()
+        if any(part.startswith(".") for part in path.relative_to(vault_root).parts):
+            continue
+        if not is_curatable_wiki_page(rel):
+            continue
+        try:
+            fm, _, err = split_frontmatter(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        if err is not None:
+            continue
+
+        raw_slug = fm.get("slug")
+        if isinstance(raw_slug, str) and raw_slug:
+            explicit_slugs.setdefault(raw_slug, []).append(rel)
+
+        if is_wiki_page_published(rel, fm):
+            try:
+                resolved_slug = resolve_note_slug(rel, fm)
+            except ValueError:
+                continue
+            published_slugs.setdefault(resolved_slug, []).append(rel)
+
+    violations: list[GateViolation] = []
+    emitted: set[tuple[str, str]] = set()
+    for slug, paths in sorted(published_slugs.items()):
+        if len(paths) < 2 or not (modified_set & set(paths)):
+            continue
+        others_text = ", ".join(paths)
+        for rel in sorted(modified_set & set(paths)):
+            if (rel, slug) not in emitted:
+                emitted.add((rel, slug))
+                violations.append(
+                    GateViolation(
+                        path=rel,
+                        code="duplicate_slug",
+                        message=(
+                            f"Published Field Note slug '{slug}' collides across: {others_text}."
+                        ),
+                    )
+                )
+
+    for slug, paths in sorted(explicit_slugs.items()):
+        if len(paths) < 2 or not (modified_set & set(paths)):
+            continue
+        others_text = ", ".join(paths)
+        for rel in sorted(modified_set & set(paths)):
+            if (rel, slug) not in emitted:
+                emitted.add((rel, slug))
+                violations.append(
+                    GateViolation(
+                        path=rel,
+                        code="duplicate_slug",
+                        message=(
+                            f"Explicit slug override '{slug}' collides across: {others_text}."
+                        ),
+                    )
+                )
+
+    return violations
 
 
 def evaluate_gate(
@@ -642,6 +969,9 @@ def evaluate_gate(
                 now_timestamp=effective_now,
             )
         )
+
+    if mode == "curate":
+        violations.extend(_check_curate_slug_uniqueness(vault_root, diff))
 
     # Regression-only mechanical Lint check inside wiki/
     try:
