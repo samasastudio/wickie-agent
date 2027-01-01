@@ -14,6 +14,12 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from wickie_agent.lint.checker import lint_vault
+from wickie_agent.publish import (
+    ExportError,
+    export_public_bundle,
+    write_bundle_to_dir,
+)
+from wickie_agent.publish.exporter import SOURCE_AUTOMATIONS
 from wickie_agent.sync.curate import (
     curate_wiki_page,
     parse_bool_or_clear,
@@ -502,6 +508,35 @@ def _cmd_curate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_export_public(args: argparse.Namespace) -> int:
+    if args.out is None:
+        raise ValueError("Provide --out <dir> for export-public.")
+    bundle = export_public_bundle(
+        args.path,
+        source_automation=args.source_automation,
+    )
+    out_dir = args.out.expanduser().resolve(strict=False)
+    write_bundle_to_dir(bundle, out_dir)
+    payload = {
+        "status": "ok",
+        "out_dir": str(out_dir),
+        "content_hash": bundle.content_hash,
+        "note_count": bundle.note_count,
+        "spotlight_count": bundle.spotlight_count,
+        "asset_count": bundle.asset_count,
+    }
+    _emit(
+        payload,
+        output_format=args.format,
+        text_lines=[
+            f"OK (export-public): wrote {bundle.note_count} note(s), "
+            f"{bundle.spotlight_count} spotlight(s), and {bundle.asset_count} asset(s) "
+            f"to {out_dir} (hash={bundle.content_hash[:12]})."
+        ],
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="wickie-sync",
@@ -576,6 +611,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_rm.add_argument("rel_path", help="Vault-relative path inside wiki/.")
     p_rm.add_argument("--path", type=Path, default=_default_vault_path())
 
+    p_export = sub.add_parser(
+        "export-public",
+        help="Export eligible Field Notes into Public Field Notes Bundle v1.",
+    )
+    p_export.add_argument("--path", type=Path, default=_default_vault_path())
+    p_export.add_argument("--out", type=Path, default=None)
+    p_export.add_argument(
+        "--source-automation",
+        choices=SOURCE_AUTOMATIONS,
+        default="manual",
+    )
+    p_export.add_argument("--format", choices=("text", "json"), default="text")
+
     return parser
 
 
@@ -590,9 +638,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "graduate": _cmd_graduate,
         "curate": _cmd_curate,
         "rm-wiki": _cmd_rm_wiki,
+        "export-public": _cmd_export_public,
     }
     try:
         return handlers[args.command](args)
-    except (ObClientError, SnapshotError, ValueError, FileNotFoundError) as exc:
+    except (ObClientError, SnapshotError, ExportError, ValueError, FileNotFoundError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
