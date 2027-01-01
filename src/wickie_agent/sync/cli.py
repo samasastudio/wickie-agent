@@ -15,7 +15,9 @@ from typing import Any, Sequence
 
 from wickie_agent.lint.checker import lint_vault
 from wickie_agent.publish import (
+    DeliveryError,
     ExportError,
+    deliver_bundle_to_git,
     export_public_bundle,
     write_bundle_to_dir,
 )
@@ -45,12 +47,14 @@ from wickie_agent.vault_contract import (
     CHANGELOG_FILE,
     DEFAULT_BASELINE_GIT_DIR,
     DEFAULT_INBOX_MAX_AGE_HOURS,
+    DEFAULT_PUBLISH_BRANCH,
     DEFAULT_REMOTE_VAULT_PATH,
     DEFAULT_SETTLE_SECONDS,
     INBOX_DIR,
     LIVE_VAULT_NAME,
     MEMORY_FILE,
     OB_VAULT_NAME_ENV_VAR,
+    PUBLISH_REPO_ENV_VAR,
     REMOTE_DEVICE_NAME,
     SETTLE_SECONDS_ENV_VAR,
     SOURCES_DIR,
@@ -79,6 +83,11 @@ def _default_baseline_dir() -> Path:
 
 def _default_vault_name() -> str:
     return os.environ.get(OB_VAULT_NAME_ENV_VAR) or LIVE_VAULT_NAME
+
+
+def _default_publish_repo() -> str | None:
+    raw = os.environ.get(PUBLISH_REPO_ENV_VAR, "").strip()
+    return raw or None
 
 
 def _default_settle_seconds() -> int:
@@ -509,31 +518,92 @@ def _cmd_curate(args: argparse.Namespace) -> int:
 
 
 def _cmd_export_public(args: argparse.Namespace) -> int:
-    if args.out is None:
-        raise ValueError("Provide --out <dir> for export-public.")
+    target_repo = args.target_repo.strip() if isinstance(args.target_repo, str) else None
+    target_repo = target_repo or None
+    if args.out is None and target_repo is None:
+        raise ValueError(
+            f"Provide --out <dir> or --target-repo <repo> (or set {PUBLISH_REPO_ENV_VAR}) "
+            "for export-public."
+        )
+    if args.push and target_repo is None:
+        raise ValueError(
+            f"--push requires --target-repo <repo> (or set {PUBLISH_REPO_ENV_VAR})."
+        )
+
     bundle = export_public_bundle(
         args.path,
         source_automation=args.source_automation,
     )
-    out_dir = args.out.expanduser().resolve(strict=False)
-    write_bundle_to_dir(bundle, out_dir)
-    payload = {
+    out_dir = args.out.expanduser().resolve(strict=False) if args.out is not None else None
+    if out_dir is not None and not args.dry_run:
+        write_bundle_to_dir(bundle, out_dir)
+
+    delivery = None
+    if target_repo is not None:
+        delivery = deliver_bundle_to_git(
+            bundle,
+            target_repo=target_repo,
+            branch=args.branch,
+            if_changed=args.if_changed,
+            push=args.push,
+            dry_run=args.dry_run,
+            source_automation=args.source_automation,
+        )
+
+    payload: dict[str, Any] = {
         "status": "ok",
-        "out_dir": str(out_dir),
+        "changed": delivery.changed if delivery is not None else (not args.dry_run),
+        "pushed": delivery.pushed if delivery is not None else False,
+        "dry_run": delivery.dry_run if delivery is not None else args.dry_run,
+        "branch": delivery.branch if delivery is not None else None,
+        "commit_sha": delivery.commit_sha if delivery is not None else None,
         "content_hash": bundle.content_hash,
         "note_count": bundle.note_count,
         "spotlight_count": bundle.spotlight_count,
         "asset_count": bundle.asset_count,
+        "added_paths": list(delivery.added_paths) if delivery is not None else [],
+        "updated_paths": list(delivery.updated_paths) if delivery is not None else [],
+        "removed_paths": list(delivery.removed_paths) if delivery is not None else [],
     }
-    _emit(
-        payload,
-        output_format=args.format,
-        text_lines=[
-            f"OK (export-public): wrote {bundle.note_count} note(s), "
-            f"{bundle.spotlight_count} spotlight(s), and {bundle.asset_count} asset(s) "
-            f"to {out_dir} (hash={bundle.content_hash[:12]})."
-        ],
-    )
+    if out_dir is not None:
+        payload["out_dir"] = str(out_dir)
+
+    text_lines: list[str] = []
+    short_hash = bundle.content_hash[:12]
+    if out_dir is not None:
+        if args.dry_run:
+            text_lines.append(
+                f"OK (dry-run, export-public): validated {bundle.note_count} note(s), "
+                f"{bundle.spotlight_count} spotlight(s), and {bundle.asset_count} asset(s) "
+                f"(hash={short_hash}); writing --out {out_dir} skipped."
+            )
+        else:
+            text_lines.append(
+                f"OK (export-public): wrote {bundle.note_count} note(s), "
+                f"{bundle.spotlight_count} spotlight(s), and {bundle.asset_count} asset(s) "
+                f"to {out_dir} (hash={short_hash})."
+            )
+    if delivery is not None:
+        if not delivery.changed:
+            text_lines.append(
+                f"OK (export-public): unchanged on {delivery.branch} (hash={short_hash})."
+            )
+        elif delivery.dry_run:
+            text_lines.append(
+                f"OK (dry-run, export-public): would update {delivery.branch} "
+                f"(+{len(delivery.added_paths)} ~{len(delivery.updated_paths)} "
+                f"-{len(delivery.removed_paths)}, hash={short_hash})."
+            )
+        else:
+            short_sha = (delivery.commit_sha or "")[:12]
+            text_lines.append(
+                f"OK (export-public): committed {bundle.note_count} note(s), "
+                f"{bundle.spotlight_count} spotlight(s), and {bundle.asset_count} asset(s) "
+                f"to {delivery.branch} (commit={short_sha}, pushed={delivery.pushed}, "
+                f"hash={short_hash})."
+            )
+
+    _emit(payload, output_format=args.format, text_lines=text_lines)
     return 0
 
 
@@ -616,7 +686,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="Export eligible Field Notes into Public Field Notes Bundle v1.",
     )
     p_export.add_argument("--path", type=Path, default=_default_vault_path())
-    p_export.add_argument("--out", type=Path, default=None)
+    p_export.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Write the exported bundle to a local directory (skipped with --dry-run).",
+    )
+    p_export.add_argument(
+        "--target-repo",
+        default=_default_publish_repo(),
+        help=f"Target Git repository path or URL (defaults to {PUBLISH_REPO_ENV_VAR}).",
+    )
+    p_export.add_argument(
+        "--branch",
+        default=DEFAULT_PUBLISH_BRANCH,
+        help=f"Target orphan content branch (default: {DEFAULT_PUBLISH_BRANCH}).",
+    )
+    p_export.add_argument(
+        "--if-changed",
+        action="store_true",
+        help="Exit 0 with no commit or push when remote manifest contentHash matches.",
+    )
+    p_export.add_argument(
+        "--push",
+        action="store_true",
+        help="Push the committed content branch to --target-repo.",
+    )
+    p_export.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Sanitize, leak-scan, and report diff without writing --out, committing, or pushing.",
+    )
     p_export.add_argument(
         "--source-automation",
         choices=SOURCE_AUTOMATIONS,
@@ -642,6 +742,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     try:
         return handlers[args.command](args)
-    except (ObClientError, SnapshotError, ExportError, ValueError, FileNotFoundError) as exc:
+    except (
+        ObClientError,
+        SnapshotError,
+        ExportError,
+        DeliveryError,
+        ValueError,
+        FileNotFoundError,
+    ) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
