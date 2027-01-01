@@ -9,7 +9,7 @@ if [[ "${1:-}" == "--verbose" || "${1:-}" == "-v" ]]; then
   VERBOSE=true
 fi
 
-echo "==> 1/5 Unit tests"
+echo "==> 1/4 Unit tests"
 if [[ "${VERBOSE}" == "true" ]]; then
   PYTHONPATH=src python3 -m unittest discover -s tests -v
 else
@@ -23,7 +23,7 @@ else
   fi
 fi
 
-echo "==> 2/5 Bash syntax & executable bits (bash -n)"
+echo "==> 2/4 Bash syntax & executable bits (bash -n)"
 for script in scripts/*.sh; do
   if [[ ! -x "${script}" ]]; then
     echo "ERROR: ${script} is missing executable bit (+x)." >&2
@@ -33,20 +33,12 @@ done
 bash -n scripts/*.sh
 echo "OK: executable bits + bash -n scripts/*.sh"
 
-echo "==> 3/5 ShellCheck"
+echo "==> 3/4 ShellCheck"
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck \
-    scripts/bootstrap-vm.sh \
     scripts/install-remote-env.sh \
-    scripts/migrate-from-gcp.sh \
-    scripts/smoke-live.sh \
     scripts/smoke-remote.sh \
-    scripts/wickie-trigger.sh \
     scripts/check.sh
-  # SC1087, SC2317, and SC2329 (ShellCheck 0.10+ unused helper functions) occur strictly inside the verbatim /wizard template.sh library above # STAGES:.
-  shellcheck -e SC1087,SC2317,SC2329 \
-    scripts/cutover-wizard.sh \
-    scripts/connect-wizard.sh
   echo "OK: shellcheck"
 elif [[ "${CI:-}" == "true" ]]; then
   echo "ERROR: shellcheck is required in CI but not installed." >&2
@@ -55,22 +47,7 @@ else
   echo "WARN: shellcheck not installed locally; skipping."
 fi
 
-echo "==> 4/5 Terraform fmt and validate"
-if command -v terraform >/dev/null 2>&1; then
-  terraform -chdir=infra/terraform fmt -check -recursive
-  if [[ ! -d infra/terraform/.terraform ]]; then
-    terraform -chdir=infra/terraform init -backend=false -input=false >/dev/null
-  fi
-  terraform -chdir=infra/terraform validate
-  echo "OK: terraform fmt + validate"
-elif [[ "${CI:-}" == "true" ]]; then
-  echo "ERROR: terraform is required in CI but not installed." >&2
-  exit 1
-else
-  echo "WARN: terraform not installed locally; skipping."
-fi
-
-echo "==> 5/5 Public-repo secret and state hygiene"
+echo "==> 4/4 Public-repo secret and state hygiene"
 tracked_bad="$(
   git ls-files \
     | grep -E '(^|/)(\.env|.*\.tfstate.*|\.terraform/|.*\.tfvars)$' \

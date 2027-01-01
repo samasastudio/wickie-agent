@@ -1,17 +1,13 @@
 # `wickie-agent` and Remote Wickie
 
-Git repository for Wickie's curation tooling, guardrails, deterministic Lint CLI, Remote Antigravity bundle, and legacy GCP IaC operating over Fresnel (the non-Git `fresnel-wiki` Obsidian Sync vault).
+Git repository for Wickie's curation tooling, guardrails, deterministic Lint CLI, and Remote Antigravity bundle operating over Fresnel (the non-Git `fresnel-wiki` Obsidian Sync vault).
 
 ## Repository Contributor Navigation
 
-- **Verify**: run `./scripts/check.sh` (unit tests, `bash -n`, `shellcheck`, Terraform `fmt`/`validate`, and public-repo secret hygiene).
+- **Verify**: run `./scripts/check.sh` (unit tests, `bash -n`, `shellcheck`, and public-repo secret hygiene).
 - **Domain and Review Standards**: see `GLOSSARY.md`, `docs/adr/`, and `CODING_STANDARDS.md`.
-- **Contracts**: see `docs/vault-contract.md` (Fresnel layout) and `docs/upstream-contracts.md` (verified Hermes/Vertex/`ob`/Remote Antigravity runtime contracts).
-- **Operations**: see `docs/remote-antigravity-setup.md` (V2 Remote Antigravity setup, Cloud Automations, and cutover) and `docs/connect-and-operate.md` (legacy V1 VM).
-
-## Repository Boundaries
-
-- **Never edit Wickie's `MEMORY.md`**: `MEMORY.md` is owned and maintained by Wickie themself. Never modify `hermes/profile/memories/MEMORY.md` or overwrite `${HERMES_HOME}/profiles/wickie/memories/` when syncing or deploying (`scripts/bootstrap-vm.sh` must always pass `--exclude="memories/"` and only seed `MEMORY.md` on first install when absent).
+- **Contracts**: see `docs/vault-contract.md` (Fresnel layout) and `docs/upstream-contracts.md` (verified `ob`, `defuddle`, and Remote Antigravity runtime contracts).
+- **Operations**: see `docs/remote-antigravity-setup.md` (Remote Antigravity setup and Cloud Automations).
 
 ---
 

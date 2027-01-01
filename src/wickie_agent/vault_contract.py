@@ -8,7 +8,6 @@ from typing import Any
 import yaml
 
 LIVE_VAULT_NAME = "fresnel-wiki"
-DEFAULT_VAULT_PATH = "/var/lib/fresnel/fresnel-wiki"
 DEFAULT_REMOTE_VAULT_PATH = "/tmp/fresnel-wiki"
 DEFAULT_BASELINE_GIT_DIR = "/tmp/wickie-baseline.git"
 REMOTE_DEVICE_NAME = "wickie-remote-agy"

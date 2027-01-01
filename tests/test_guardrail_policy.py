@@ -1,24 +1,23 @@
+"""Behavioral tests for the shared Fresnel guardrail policy engine."""
+
+from __future__ import annotations
+
 import os
+from pathlib import Path
 import tempfile
 import time
 import unittest
-from pathlib import Path
-from unittest import mock
 
-import yaml
-
-
-class FakeHookContext:
-    """Minimal Hermes plugin context capturing registered hooks."""
-
-    def __init__(self) -> None:
-        self.hooks: dict[str, object] = {}
-
-    def register_hook(self, event_name: str, handler: object) -> None:
-        self.hooks[event_name] = handler
+from wickie_agent.guardrail import (
+    PolicyAction,
+    PolicyDecision,
+    approve,
+    block,
+    evaluate_tool_call,
+)
 
 
-class TestGuardrailPlugin(unittest.TestCase):
+class TestGuardrailPolicy(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
         self.vault = Path(self._tmpdir.name) / "fresnel-wiki"
@@ -37,47 +36,32 @@ class TestGuardrailPlugin(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmpdir.cleanup()
 
-    def _get_hook(self):
-        from wickie_agent.guardrail import register
-
-        ctx = FakeHookContext()
-        register(ctx)
-        self.assertIn("pre_tool_call", ctx.hooks)
-        return ctx.hooks["pre_tool_call"]
-
-    def _invoke(self, tool_name: str, args: dict, env_overrides: dict | None = None):
-        hook = self._get_hook()
-        env = {
-            "FRESNEL_VAULT_PATH": str(self.vault),
-            "FRESNEL_SETTLE_SECONDS": "300",
-        }
-        if env_overrides is not None:
-            env.update(env_overrides)
-        with mock.patch.dict(os.environ, env, clear=False):
-            return hook(tool_name=tool_name, args=args)
-
-    def test_plugin_manifest_declares_pre_tool_call_hook(self) -> None:
-        manifest_path = (
-            Path(__file__).resolve().parent.parent
-            / "src"
-            / "wickie_agent"
-            / "guardrail"
-            / "plugin.yaml"
+    def _invoke(
+        self,
+        tool_name: str,
+        args: dict[str, object],
+        *,
+        settle_seconds: int = 300,
+    ) -> PolicyDecision:
+        return evaluate_tool_call(
+            tool_name,
+            args,
+            self.vault,
+            settle_seconds=settle_seconds,
         )
-        self.assertTrue(manifest_path.is_file(), "plugin.yaml manifest must exist")
-        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
-        self.assertEqual(manifest["name"], "wickie-guardrail")
-        self.assertIn("pre_tool_call", manifest["hooks"])
 
-    def test_fails_closed_when_vault_path_is_missing(self) -> None:
-        hook = self._get_hook()
-        with mock.patch.dict(os.environ, {}, clear=True):
-            result = hook(
-                tool_name="write_file",
-                args={"path": "wiki/index.md", "content": "# Index\n"},
-            )
-        self.assertEqual(result["action"], "block")
-        self.assertIn("FRESNEL_VAULT_PATH", result["message"])
+    def test_package_exports_policy_api(self) -> None:
+        ok = approve()
+        denied = block("blocked reason")
+        self.assertIsInstance(ok, PolicyDecision)
+        self.assertEqual(ok.action, "approve")
+        self.assertEqual(ok.to_hook_result(), {"action": "approve"})
+        self.assertEqual(denied.action, "block")
+        self.assertEqual(
+            denied.to_hook_result(),
+            {"action": "block", "message": "blocked reason"},
+        )
+        self.assertIsNotNone(PolicyAction)
 
     def test_allows_full_autonomy_inside_wikispace(self) -> None:
         wiki_page = self.vault / "wiki" / "architecture.md"
@@ -85,7 +69,7 @@ class TestGuardrailPlugin(unittest.TestCase):
             "write_file",
             {"path": str(wiki_page), "content": "# Architecture\n\nOverview.\n"},
         )
-        self.assertEqual(result_write["action"], "approve")
+        self.assertEqual(result_write.action, "approve")
 
         wiki_page.write_text("# Architecture\n\nOverview.\n", encoding="utf-8")
         result_patch = self._invoke(
@@ -96,7 +80,7 @@ class TestGuardrailPlugin(unittest.TestCase):
                 "new_text": "Updated overview.",
             },
         )
-        self.assertEqual(result_patch["action"], "approve")
+        self.assertEqual(result_patch.action, "approve")
 
         result_canvas = self._invoke(
             "write_file",
@@ -105,7 +89,7 @@ class TestGuardrailPlugin(unittest.TestCase):
                 "content": '{"nodes": [], "edges": []}\n',
             },
         )
-        self.assertEqual(result_canvas["action"], "approve")
+        self.assertEqual(result_canvas.action, "approve")
 
         result_html = self._invoke(
             "write_file",
@@ -114,7 +98,7 @@ class TestGuardrailPlugin(unittest.TestCase):
                 "content": "<html><body>Burndown</body></html>\n",
             },
         )
-        self.assertEqual(result_html["action"], "approve")
+        self.assertEqual(result_html.action, "approve")
 
         result_move = self._invoke(
             "move_file",
@@ -123,13 +107,13 @@ class TestGuardrailPlugin(unittest.TestCase):
                 "destination": str(self.vault / "wiki" / "system-architecture.md"),
             },
         )
-        self.assertEqual(result_move["action"], "approve")
+        self.assertEqual(result_move.action, "approve")
 
         result_delete = self._invoke(
             "delete_file",
             {"path": str(wiki_page)},
         )
-        self.assertEqual(result_delete["action"], "approve")
+        self.assertEqual(result_delete.action, "approve")
 
     def test_blocks_writes_to_protected_artifacts_and_private_zone(self) -> None:
         protected_targets = [
@@ -149,19 +133,19 @@ class TestGuardrailPlugin(unittest.TestCase):
                     "write_file",
                     {"path": str(target), "content": "overwritten\n"},
                 )
-                self.assertEqual(res["action"], "block")
+                self.assertEqual(res.action, "block")
 
             with self.subTest(target=target.relative_to(self.vault), op="delete_file"):
                 res = self._invoke("delete_file", {"path": str(target)})
-                self.assertEqual(res["action"], "block")
+                self.assertEqual(res.action, "block")
 
         # Read-only tool calls on Protected Artifacts are permitted
         read_todo = self._invoke("read_file", {"path": str(self.vault / "todo.md")})
-        self.assertEqual(read_todo["action"], "approve")
+        self.assertEqual(read_todo.action, "approve")
 
         # Even reading private/ is blocked if it ever appears on disk
         read_private = self._invoke("read_file", {"path": str(self.vault / "private" / "diary.md")})
-        self.assertEqual(read_private["action"], "block")
+        self.assertEqual(read_private.action, "block")
 
     def test_blocks_path_traversals_and_symlink_escapes(self) -> None:
         outside_dir = Path(self._tmpdir.name) / "outside"
@@ -192,7 +176,7 @@ class TestGuardrailPlugin(unittest.TestCase):
         for label, target in cases:
             with self.subTest(case=label):
                 res = self._invoke("write_file", {"path": target, "content": "pwned\n"})
-                self.assertEqual(res["action"], "block")
+                self.assertEqual(res.action, "block")
 
     def test_inbox_allows_new_spark_but_blocks_existing_overwrite_and_unsettled_items(self) -> None:
         # Brand-new spark in inbox/ is permitted
@@ -201,7 +185,7 @@ class TestGuardrailPlugin(unittest.TestCase):
             "write_file",
             {"path": str(new_spark), "content": "# Spark\n\nExplore Obsidian Bases.\n"},
         )
-        self.assertEqual(res_new["action"], "approve")
+        self.assertEqual(res_new.action, "approve")
 
         # Existing inbox file cannot be overwritten or patched in place
         existing = self.vault / "inbox" / "voice-dump.md"
@@ -213,7 +197,7 @@ class TestGuardrailPlugin(unittest.TestCase):
             "write_file",
             {"path": str(existing), "content": "Rewritten thought.\n"},
         )
-        self.assertEqual(res_overwrite["action"], "block")
+        self.assertEqual(res_overwrite.action, "block")
 
         res_patch = self._invoke(
             "patch",
@@ -223,7 +207,7 @@ class TestGuardrailPlugin(unittest.TestCase):
                 "new_text": "Edited",
             },
         )
-        self.assertEqual(res_patch["action"], "block")
+        self.assertEqual(res_patch.action, "block")
 
         # Freshly modified inbox file (within 5-minute settling window) is blocked from triage
         fresh = self.vault / "inbox" / "fresh-capture.md"
@@ -238,19 +222,19 @@ class TestGuardrailPlugin(unittest.TestCase):
                 "destination": str(self.vault / "sources" / "fresh-capture.md"),
             },
         )
-        self.assertEqual(res_move_fresh["action"], "block")
-        self.assertIn("settling", res_move_fresh["message"].lower())
+        self.assertEqual(res_move_fresh.action, "block")
+        self.assertIn("settling", res_move_fresh.message.lower())
 
-        # Custom FRESNEL_SETTLE_SECONDS env var is honored (e.g. 30s -> 60s old file is settled)
+        # Custom settle_seconds is honored (e.g. 30s -> 60s old file is settled)
         res_move_custom = self._invoke(
             "move_file",
             {
                 "source": str(fresh),
                 "destination": str(self.vault / "sources" / "fresh-capture.md"),
             },
-            env_overrides={"FRESNEL_SETTLE_SECONDS": "30"},
+            settle_seconds=30,
         )
-        self.assertEqual(res_move_custom["action"], "approve")
+        self.assertEqual(res_move_custom.action, "approve")
 
     def test_two_step_triage_and_verbatim_prose_enrichment(self) -> None:
         raw_inbox = self.vault / "inbox" / "podcast-note.md"
@@ -268,7 +252,7 @@ class TestGuardrailPlugin(unittest.TestCase):
 
         # Deleting inbox file before writing verbatim Source is blocked
         res_premature_del = self._invoke("delete_file", {"path": str(raw_inbox)})
-        self.assertEqual(res_premature_del["action"], "block")
+        self.assertEqual(res_premature_del.action, "block")
 
         # Step 1: write enriched Source preserving pre-existing frontmatter and verbatim prose
         source_path = self.vault / "sources" / "podcast-note.md"
@@ -291,12 +275,12 @@ class TestGuardrailPlugin(unittest.TestCase):
             "write_file",
             {"path": str(source_path), "content": enriched_content},
         )
-        self.assertEqual(res_write_source["action"], "approve")
+        self.assertEqual(res_write_source.action, "approve")
 
         # Simulate disk write of approved Source, then Step 2: delete settled inbox file
         source_path.write_text(enriched_content, encoding="utf-8")
         res_delete_inbox = self._invoke("delete_file", {"path": str(raw_inbox)})
-        self.assertEqual(res_delete_inbox["action"], "approve")
+        self.assertEqual(res_delete_inbox.action, "approve")
 
         # Re-enriching existing Source to add another ## Related link is approved
         updated_related = enriched_content + "- [[Obsidian Bases]]\n"
@@ -304,7 +288,7 @@ class TestGuardrailPlugin(unittest.TestCase):
             "write_file",
             {"path": str(source_path), "content": updated_related},
         )
-        self.assertEqual(res_re_enrich["action"], "approve")
+        self.assertEqual(res_re_enrich.action, "approve")
 
         # Patching existing Source to add a related link is approved
         res_patch_related = self._invoke(
@@ -315,7 +299,7 @@ class TestGuardrailPlugin(unittest.TestCase):
                 "new_text": "- [[Wikispace Architecture]]\n- [[Tag Registry]]\n",
             },
         )
-        self.assertEqual(res_patch_related["action"], "approve")
+        self.assertEqual(res_patch_related.action, "approve")
 
         # Single-step move_file with altered prose in content is blocked
         second_inbox = self.vault / "inbox" / "quick-idea.md"
@@ -330,7 +314,7 @@ class TestGuardrailPlugin(unittest.TestCase):
                 "content": "---\ntags:\n  - ops\n---\n\nRewritten spark prose.\n",
             },
         )
-        self.assertEqual(res_bad_move["action"], "block")
+        self.assertEqual(res_bad_move.action, "block")
 
         res_good_move = self._invoke(
             "move_file",
@@ -340,7 +324,7 @@ class TestGuardrailPlugin(unittest.TestCase):
                 "content": "---\ntags:\n  - ops\n---\n\nOriginal spark prose.\n\n## Related\n- [[Ops]]\n",
             },
         )
-        self.assertEqual(res_good_move["action"], "approve")
+        self.assertEqual(res_good_move.action, "approve")
 
     def test_blocks_prose_modification_bad_frontmatter_and_source_deletion(self) -> None:
         source_path = self.vault / "sources" / "voice-dump.md"
@@ -360,7 +344,7 @@ class TestGuardrailPlugin(unittest.TestCase):
             "write_file",
             {"path": str(source_path), "content": altered_prose},
         )
-        self.assertEqual(res_altered["action"], "block")
+        self.assertEqual(res_altered.action, "block")
 
         # Altering human prose via patch is blocked
         res_patch_prose = self._invoke(
@@ -371,7 +355,7 @@ class TestGuardrailPlugin(unittest.TestCase):
                 "new_text": "polished voice dump",
             },
         )
-        self.assertEqual(res_patch_prose["action"], "block")
+        self.assertEqual(res_patch_prose.action, "block")
 
         # Removing pre-existing non-Enrichment frontmatter key is blocked
         dropped_author = (
@@ -386,7 +370,7 @@ class TestGuardrailPlugin(unittest.TestCase):
             "write_file",
             {"path": str(source_path), "content": dropped_author},
         )
-        self.assertEqual(res_dropped_key["action"], "block")
+        self.assertEqual(res_dropped_key.action, "block")
 
         # Adding non-allowlisted frontmatter key is blocked
         extra_key = (
@@ -402,7 +386,7 @@ class TestGuardrailPlugin(unittest.TestCase):
             "write_file",
             {"path": str(source_path), "content": extra_key},
         )
-        self.assertEqual(res_extra_key["action"], "block")
+        self.assertEqual(res_extra_key.action, "block")
 
         # Fabricating a new Source with no matching Inbox file is blocked
         res_fabricated = self._invoke(
@@ -412,11 +396,11 @@ class TestGuardrailPlugin(unittest.TestCase):
                 "content": "Invented source.\n",
             },
         )
-        self.assertEqual(res_fabricated["action"], "block")
+        self.assertEqual(res_fabricated.action, "block")
 
         # Deleting a Source is blocked
         res_delete_source = self._invoke("delete_file", {"path": str(source_path)})
-        self.assertEqual(res_delete_source["action"], "block")
+        self.assertEqual(res_delete_source.action, "block")
 
         # Two-step triage from an unsettled inbox file is blocked
         unsettled = self.vault / "inbox" / "unsettled.md"
@@ -430,7 +414,7 @@ class TestGuardrailPlugin(unittest.TestCase):
                 "content": "Fresh note.\n",
             },
         )
-        self.assertEqual(res_unsettled_write["action"], "block")
+        self.assertEqual(res_unsettled_write.action, "block")
 
     def test_tag_registry_allows_constrained_additions_and_blocks_removals(self) -> None:
         tags_path = self.vault / "tags.md"
@@ -439,16 +423,16 @@ class TestGuardrailPlugin(unittest.TestCase):
         # Adding a new tag while preserving all existing tags is approved
         added = existing + "- `knowledge-graph`: Emergent wiki links\n"
         res_add = self._invoke("write_file", {"path": str(tags_path), "content": added})
-        self.assertEqual(res_add["action"], "approve")
+        self.assertEqual(res_add.action, "approve")
 
         # Removing an existing registered tag is blocked
         removed = "# Tag Registry\n\n- `architecture`: System design notes\n"
         res_remove = self._invoke("write_file", {"path": str(tags_path), "content": removed})
-        self.assertEqual(res_remove["action"], "block")
+        self.assertEqual(res_remove.action, "block")
 
         # Deleting tags.md is blocked
         res_delete = self._invoke("delete_file", {"path": str(tags_path)})
-        self.assertEqual(res_delete["action"], "block")
+        self.assertEqual(res_delete.action, "block")
 
     def test_changelog_is_strictly_append_only(self) -> None:
         log_path = self.vault / "log.md"
@@ -460,7 +444,7 @@ class TestGuardrailPlugin(unittest.TestCase):
             "write_file",
             {"path": str(log_path), "content": appended},
         )
-        self.assertEqual(res_append_write["action"], "approve")
+        self.assertEqual(res_append_write.action, "approve")
 
         # Appending via append_file is approved
         res_append_tool = self._invoke(
@@ -470,7 +454,7 @@ class TestGuardrailPlugin(unittest.TestCase):
                 "content": "- 2026-12-05T12:05:00Z Compiled wiki/architecture.md\n",
             },
         )
-        self.assertEqual(res_append_tool["action"], "approve")
+        self.assertEqual(res_append_tool.action, "approve")
 
         # Modifying an earlier line is blocked
         rewritten = existing.replace("Initialized Fresnel", "Rewritten history")
@@ -478,18 +462,18 @@ class TestGuardrailPlugin(unittest.TestCase):
             "write_file",
             {"path": str(log_path), "content": rewritten},
         )
-        self.assertEqual(res_rewrite["action"], "block")
+        self.assertEqual(res_rewrite.action, "block")
 
         # Truncating log.md is blocked
         res_truncate = self._invoke(
             "write_file",
             {"path": str(log_path), "content": "# Changelog\n"},
         )
-        self.assertEqual(res_truncate["action"], "block")
+        self.assertEqual(res_truncate.action, "block")
 
         # Deleting log.md is blocked
         res_delete = self._invoke("delete_file", {"path": str(log_path)})
-        self.assertEqual(res_delete["action"], "block")
+        self.assertEqual(res_delete.action, "block")
 
     def test_blocks_unrestricted_shell_writes_targeting_fresnel(self) -> None:
         vault_str = str(self.vault)
@@ -513,7 +497,7 @@ class TestGuardrailPlugin(unittest.TestCase):
         for label, args in blocked_commands:
             with self.subTest(case=label):
                 res = self._invoke("terminal", args)
-                self.assertEqual(res["action"], "block")
+                self.assertEqual(res.action, "block")
 
         allowed_commands = [
             ("ls_inbox", {"command": f'ls -la "{vault_str}/inbox"'}),
@@ -524,9 +508,9 @@ class TestGuardrailPlugin(unittest.TestCase):
         for label, args in allowed_commands:
             with self.subTest(case=label):
                 res = self._invoke("terminal", args)
-                self.assertEqual(res["action"], "approve")
+                self.assertEqual(res.action, "approve")
 
-    def test_allows_non_vault_hermes_tools_and_blocks_unknown_vault_tools(self) -> None:
+    def test_allows_non_vault_builtin_tools_and_blocks_unknown_vault_tools(self) -> None:
         approved_calls = [
             ("memory_update", {"content": "Remember user prefers concise summaries."}),
             ("memory", {"action": "read"}),
@@ -537,7 +521,7 @@ class TestGuardrailPlugin(unittest.TestCase):
         for tool_name, args in approved_calls:
             with self.subTest(tool=tool_name, expected="approve"):
                 res = self._invoke(tool_name, args)
-                self.assertEqual(res["action"], "approve", msg=res)
+                self.assertEqual(res.action, "approve", msg=res)
 
         blocked_calls = [
             ("mystery_writer", {"path": str(self.vault / "todo.md")}),
@@ -549,7 +533,7 @@ class TestGuardrailPlugin(unittest.TestCase):
         for tool_name, args in blocked_calls:
             with self.subTest(tool=tool_name, args=args, expected="block"):
                 res = self._invoke(tool_name, args)
-                self.assertEqual(res["action"], "block", msg=res)
+                self.assertEqual(res.action, "block", msg=res)
 
     def test_blocks_shell_commands_referencing_env_var_or_relative_fresnel_paths_without_cwd(
         self,
@@ -569,7 +553,34 @@ class TestGuardrailPlugin(unittest.TestCase):
         for label, args in blocked_commands:
             with self.subTest(case=label):
                 res = self._invoke("terminal", args)
-                self.assertEqual(res["action"], "block", msg=res)
+                self.assertEqual(res.action, "block", msg=res)
+
+    def test_enforces_bounded_memory_limit_and_blocks_deletion(self) -> None:
+        memory_path = self.vault / "wiki" / "_wickie-memory.md"
+
+        res_exact = self._invoke(
+            "write_file",
+            {"path": str(memory_path), "content": "m" * 2200},
+        )
+        self.assertEqual(res_exact.action, "approve")
+
+        res_over = self._invoke(
+            "write_file",
+            {"path": str(memory_path), "content": "m" * 2201},
+        )
+        self.assertEqual(res_over.action, "block")
+        self.assertIn("2200", res_over.message)
+
+        memory_path.write_text("m" * 2195, encoding="utf-8")
+        res_append_over = self._invoke(
+            "append_file",
+            {"path": str(memory_path), "content": "123456"},
+        )
+        self.assertEqual(res_append_over.action, "block")
+        self.assertIn("2200", res_append_over.message)
+
+        res_delete = self._invoke("delete_file", {"path": str(memory_path)})
+        self.assertEqual(res_delete.action, "block")
 
 
 if __name__ == "__main__":

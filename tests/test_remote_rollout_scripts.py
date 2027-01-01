@@ -1,4 +1,4 @@
-"""Tests for scripts/smoke-remote.sh and scripts/migrate-from-gcp.sh."""
+"""Tests for scripts/smoke-remote.sh and scripts/install-remote-env.sh."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SMOKE_SCRIPT = REPO_ROOT / "scripts" / "smoke-remote.sh"
 INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install-remote-env.sh"
-MIGRATE_SCRIPT = REPO_ROOT / "scripts" / "migrate-from-gcp.sh"
 
 
 class TestSmokeRemoteScript(unittest.TestCase):
@@ -172,7 +171,7 @@ PYTHONPATH={str(REPO_ROOT / "src")} exec {sys.executable} -m wickie_agent.sync "
         self.assertNotEqual(res_private.returncode, 0)
 
     def test_scripts_are_executable(self) -> None:
-        for script in (SMOKE_SCRIPT, INSTALL_SCRIPT, MIGRATE_SCRIPT):
+        for script in (SMOKE_SCRIPT, INSTALL_SCRIPT, REPO_ROOT / "scripts" / "check.sh"):
             with self.subTest(script=script.name):
                 self.assertTrue(
                     os.access(script, os.X_OK),
@@ -265,124 +264,6 @@ class TestInstallRemoteEnvScript(unittest.TestCase):
             dry_res.stdout.index("prebuild-install"),
             dry_res.stdout.index("install-scripts approve"),
         )
-
-
-class TestMigrateFromGcpScript(unittest.TestCase):
-    def test_help_missing_stage_and_invalid_stage(self) -> None:
-        self.assertEqual(
-            subprocess.run(["bash", str(MIGRATE_SCRIPT), "--help"], capture_output=True, check=False).returncode,
-            0,
-        )
-        self.assertEqual(
-            subprocess.run(["bash", str(MIGRATE_SCRIPT)], capture_output=True, check=False).returncode,
-            2,
-        )
-        self.assertEqual(
-            subprocess.run(["bash", str(MIGRATE_SCRIPT), "--stage", "bogus"], capture_output=True, check=False).returncode,
-            2,
-        )
-
-    def test_pause_resume_and_destroy_dry_runs(self) -> None:
-        pause = subprocess.run(
-            [
-                "bash",
-                str(MIGRATE_SCRIPT),
-                "--stage",
-                "pause-gcp",
-                "--dry-run",
-                "--project",
-                "sample-proj",
-                "--export-memory",
-                "/tmp/wickie-mem-export.md",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(pause.returncode, 0, msg=pause.stderr + pause.stdout)
-        for marker in (
-            "gcloud compute ssh",
-            "--tunnel-through-iap",
-            "wickie-enrich.timer",
-            "wickie-compile.timer",
-            "wickie-lint.timer",
-            "fresnel-obsidian-sync.service",
-            "stop",
-            "disable",
-            "MEMORY.md",
-            "/tmp/wickie-mem-export.md",
-        ):
-            self.assertIn(marker, pause.stdout)
-
-        resume = subprocess.run(
-            [
-                "bash",
-                str(MIGRATE_SCRIPT),
-                "--stage",
-                "resume-gcp",
-                "--dry-run",
-                "--project",
-                "sample-proj",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(resume.returncode, 0, msg=resume.stderr + resume.stdout)
-        for marker in (
-            "enable",
-            "start",
-            "fresnel-obsidian-sync.service",
-            "wickie-enrich.timer",
-            "wickie-compile.timer",
-            "wickie-lint.timer",
-        ):
-            self.assertIn(marker, resume.stdout)
-
-        destroy_dry = subprocess.run(
-            [
-                "bash",
-                str(MIGRATE_SCRIPT),
-                "--stage",
-                "destroy-gcp",
-                "--dry-run",
-                "--project",
-                "sample-proj",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(destroy_dry.returncode, 0, msg=destroy_dry.stderr + destroy_dry.stdout)
-        self.assertIn("terraform", destroy_dry.stdout)
-        self.assertIn("destroy", destroy_dry.stdout)
-
-    def test_destroy_without_confirmation_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            fake_bin = Path(tmp) / "bin"
-            fake_bin.mkdir()
-            tf_marker = Path(tmp) / "tf-ran"
-            fake_tf = fake_bin / "terraform"
-            fake_tf.write_text(f"#!/bin/sh\ntouch {tf_marker}\n", encoding="utf-8")
-            fake_tf.chmod(fake_tf.stat().st_mode | stat.S_IXUSR)
-
-            res = subprocess.run(
-                [
-                    "bash",
-                    str(MIGRATE_SCRIPT),
-                    "--stage",
-                    "destroy-gcp",
-                    "--project",
-                    "sample-proj",
-                ],
-                env={**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"},
-                input="",
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertNotEqual(res.returncode, 0)
-            self.assertFalse(tf_marker.exists())
 
 
 if __name__ == "__main__":

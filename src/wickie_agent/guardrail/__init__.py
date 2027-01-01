@@ -1,5 +1,17 @@
-"""Hermes pre_tool_call guardrail plugin for Fresnel."""
+"""Shared guardrail policy engine for Fresnel."""
 
-from wickie_agent.guardrail.plugin import on_pre_tool_call, register
+from wickie_agent.guardrail.policy import (
+    PolicyAction,
+    PolicyDecision,
+    approve,
+    block,
+    evaluate_tool_call,
+)
 
-__all__ = ["on_pre_tool_call", "register"]
+__all__ = [
+    "PolicyAction",
+    "PolicyDecision",
+    "approve",
+    "block",
+    "evaluate_tool_call",
+]

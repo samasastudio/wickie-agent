@@ -580,7 +580,7 @@ def evaluate_tool_call(
     vault_root: Path,
     settle_seconds: int = DEFAULT_SETTLE_SECONDS,
 ) -> PolicyDecision:
-    """Evaluate a Hermes tool call against the Fresnel vault allowlist."""
+    """Evaluate an agent tool call against the Fresnel vault allowlist."""
     if tool_name in SHELL_TOOLS:
         return _evaluate_shell_tool(args, vault_root)
 

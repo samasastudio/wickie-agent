@@ -54,8 +54,6 @@ class TestRemoteBundle(unittest.TestCase):
         self.assertNotIn("\u2013", raw)
 
         for required in (
-            "hermes/profile/memories/MEMORY.md",
-            '--exclude="memories/"',
             "wickie-sync pull",
             "wickie-sync push",
             "wiki/_wickie-memory.md",
@@ -77,6 +75,7 @@ class TestRemoteBundle(unittest.TestCase):
             "Changelog",
         ):
             self.assertIn(required, raw, f"Missing {required!r} in AGENTS.md")
+        self.assertNotIn("hermes", raw.lower(), "Unexpected 'hermes' reference in AGENTS.md")
 
     def test_fresnel_remote_skills_enforce_wickie_sync_and_no_hermes_leftovers(
         self,
