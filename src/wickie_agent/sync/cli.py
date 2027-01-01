@@ -21,7 +21,6 @@ from wickie_agent.publish import (
     export_public_bundle,
     write_bundle_to_dir,
 )
-from wickie_agent.publish.exporter import SOURCE_AUTOMATIONS
 from wickie_agent.sync.curate import (
     curate_wiki_page,
     parse_bool_or_clear,
@@ -57,6 +56,7 @@ from wickie_agent.vault_contract import (
     PUBLISH_REPO_ENV_VAR,
     REMOTE_DEVICE_NAME,
     SETTLE_SECONDS_ENV_VAR,
+    SOURCE_AUTOMATIONS,
     SOURCES_DIR,
     VAULT_PATH_ENV_VAR,
     WIKISPACE_DIR,
@@ -502,6 +502,7 @@ def _cmd_curate(args: argparse.Namespace) -> int:
         args.path,
         args.rel_path,
         updates,
+        baseline_dir=args.baseline_dir,
         dry_run=args.dry_run,
     )
     prefix = "OK (dry-run, curate)" if args.dry_run else "OK (curate)"

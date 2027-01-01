@@ -15,10 +15,10 @@ import re
 import shutil
 from typing import Any
 
-from wickie_agent.lint.checker import FENCE_RE, WIKILINK_RE
 from wickie_agent.publish.sanitize import (
     ExportError,
     PublishedNoteRef,
+    check_source_ref_safety,
     humanize_target_name,
     resolve_published_ref,
     sanitize_canvas,
@@ -30,21 +30,23 @@ from wickie_agent.sync.ob_client import ObClientError, assert_no_private_zone
 from wickie_agent.vault_contract import (
     ASSET_KIND_BY_EXT,
     EXCLUDED_SCAN_DIRS,
-    PRIVATE_ZONE_DIR,
     PUBLIC_FEED_ORIGIN,
     PUBLIC_HOSTING_SITE,
+    SOURCE_AUTOMATIONS,
     TAG_REGISTRY_FILE,
+    WIKILINK_RE,
     WIKISPACE_DIR,
     extract_frontmatter_tags,
     is_curatable_wiki_page,
     is_wiki_page_published,
+    iter_markdown_lines_with_fences,
     parse_tag_registry_with_descriptions,
     resolve_note_slug,
     split_frontmatter,
     validate_public_asset_path,
+    validate_symlink_within_vault,
 )
 
-SOURCE_AUTOMATIONS: tuple[str, ...] = ("enrichment", "compilation", "lint", "manual")
 _H1_RE = re.compile(r"^#\s+(.+?)\s*#*\s*$")
 _SAFE_STEM_RE = re.compile(r"[^a-z0-9._-]+")
 _MD_LINK_INLINE_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -109,10 +111,10 @@ def _resolve_updated_at(frontmatter: Mapping[str, Any], path: Path) -> tuple[str
             if raw_value.tzinfo is None
             else raw_value.astimezone(timezone.utc)
         )
-        return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), utc_dt.timestamp()
+        return _format_utc_iso(utc_dt), utc_dt.timestamp()
     if isinstance(raw_value, date):
         utc_dt = datetime(raw_value.year, raw_value.month, raw_value.day, tzinfo=timezone.utc)
-        return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), utc_dt.timestamp()
+        return _format_utc_iso(utc_dt), utc_dt.timestamp()
     if isinstance(raw_value, str) and raw_value.strip():
         try:
             parsed = datetime.fromisoformat(raw_value.strip().replace("Z", "+00:00"))
@@ -125,33 +127,16 @@ def _resolve_updated_at(frontmatter: Mapping[str, Any], path: Path) -> tuple[str
             if parsed.tzinfo is None
             else parsed.astimezone(timezone.utc)
         )
-        return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), utc_dt.timestamp()
+        return _format_utc_iso(utc_dt), utc_dt.timestamp()
 
-    mtime = path.stat().st_mtime
-    utc_dt = datetime.fromtimestamp(mtime, tz=timezone.utc)
-    return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), utc_dt.timestamp()
+    utc_dt = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+    return _format_utc_iso(utc_dt), utc_dt.timestamp()
 
 
 def _extract_first_h1(body: str) -> str | None:
-    active_fence_char: str | None = None
-    active_fence_len = 0
-    for line in body.replace("\r\n", "\n").splitlines():
-        fence_match = FENCE_RE.match(line)
-        if fence_match is not None:
-            marker = fence_match.group(1)
-            info = line[fence_match.end() :].strip()
-            if active_fence_char is None:
-                if marker[0] == "`" and "`" in info:
-                    pass
-                else:
-                    active_fence_char = marker[0]
-                    active_fence_len = len(marker)
-                    continue
-            elif marker[0] == active_fence_char and len(marker) >= active_fence_len and not info:
-                active_fence_char = None
-                active_fence_len = 0
-                continue
-        if active_fence_char is not None:
+    lines = body.replace("\r\n", "\n").splitlines()
+    for _, line, event, _ in iter_markdown_lines_with_fences(lines):
+        if event != "outside":
             continue
         h1_match = _H1_RE.match(line)
         if h1_match is not None:
@@ -165,29 +150,10 @@ def _derive_summary(frontmatter: Mapping[str, Any], markdown: str) -> str:
         return raw_summary.strip()
 
     paragraph_lines: list[str] = []
-    active_fence_char: str | None = None
-    active_fence_len = 0
-    for line in markdown.splitlines():
-        fence_match = FENCE_RE.match(line)
-        if fence_match is not None:
-            marker = fence_match.group(1)
-            info = line[fence_match.end() :].strip()
-            if active_fence_char is None and not (marker[0] == "`" and "`" in info):
-                active_fence_char = marker[0]
-                active_fence_len = len(marker)
-                if paragraph_lines:
-                    break
-                continue
-            if (
-                active_fence_char is not None
-                and marker[0] == active_fence_char
-                and len(marker) >= active_fence_len
-                and not info
-            ):
-                active_fence_char = None
-                active_fence_len = 0
-                continue
-        if active_fence_char is not None:
+    for _, line, event, _ in iter_markdown_lines_with_fences(markdown.splitlines()):
+        if event == "open" and paragraph_lines:
+            break
+        if event != "outside":
             continue
         stripped = line.strip()
         if not stripped:
@@ -239,24 +205,17 @@ def _sanitize_asset_filename(rel_path: str) -> tuple[str, str]:
     return safe_stem, ext
 
 
-def _assert_symlink_safe(vault_root: Path, candidate: Path, rel_label: str) -> None:
-    if not candidate.is_symlink():
-        return
-    resolved_target = candidate.resolve(strict=False)
-    if not resolved_target.is_relative_to(vault_root):
-        raise ExportError(f"Symlink '{rel_label}' resolves outside Fresnel vault root.")
-    rel_target = resolved_target.relative_to(vault_root).as_posix()
-    if rel_target == PRIVATE_ZONE_DIR or rel_target.startswith(f"{PRIVATE_ZONE_DIR}/"):
-        raise ExportError(
-            f"Symlink '{rel_label}' targets Private Zone '{PRIVATE_ZONE_DIR}/'."
-        )
+def _assert_symlink_safe(vault_root: Path, rel_label: str) -> None:
+    err = validate_symlink_within_vault(vault_root, rel_label)
+    if err is not None:
+        raise ExportError(err[1])
 
 
 def _assert_no_wiki_symlink_escapes(vault_root: Path) -> None:
     wiki_root = vault_root / WIKISPACE_DIR
     if not wiki_root.exists() and not wiki_root.is_symlink():
         return
-    _assert_symlink_safe(vault_root, wiki_root, WIKISPACE_DIR)
+    _assert_symlink_safe(vault_root, WIKISPACE_DIR)
     if not wiki_root.is_dir():
         return
     for dirpath, dirnames, filenames in os.walk(wiki_root, followlinks=False):
@@ -265,19 +224,19 @@ def _assert_no_wiki_symlink_escapes(vault_root: Path) -> None:
         for dirname in visible_dirs:
             entry = current_dir / dirname
             rel = entry.relative_to(vault_root).as_posix()
-            _assert_symlink_safe(vault_root, entry, rel)
+            _assert_symlink_safe(vault_root, rel)
         dirnames[:] = [d for d in visible_dirs if not (current_dir / d).is_symlink()]
         for filename in sorted(filenames):
             entry = current_dir / filename
             rel = entry.relative_to(vault_root).as_posix()
-            _assert_symlink_safe(vault_root, entry, rel)
+            _assert_symlink_safe(vault_root, rel)
 
 
 def _load_tag_descriptions(vault_root: Path) -> dict[str, str]:
     tags_path = vault_root / TAG_REGISTRY_FILE
     if not tags_path.exists() and not tags_path.is_symlink():
         return {}
-    _assert_symlink_safe(vault_root, tags_path, TAG_REGISTRY_FILE)
+    _assert_symlink_safe(vault_root, TAG_REGISTRY_FILE)
     if not tags_path.is_file():
         return {}
     return parse_tag_registry_with_descriptions(tags_path.read_text(encoding="utf-8"))
@@ -379,8 +338,10 @@ def export_public_bundle(
             )
         )
 
-    # Build collision-aware lookup so ambiguous bare stems never silently misroute.
+    # Two-pass collision-aware lookup: exact paths and explicit slugs always win,
+    # and ambiguous bare short names fail closed regardless of traversal order.
     published_lookup: dict[str, PublishedNoteRef | None] = {}
+    exact_keys: set[str] = set()
     for candidate in candidates:
         ref = PublishedNoteRef(
             slug=candidate.slug,
@@ -395,17 +356,25 @@ def export_public_bundle(
             else rel_lower
         )
         wiki_sub_no_ext = wiki_sub[:-3] if wiki_sub.endswith(".md") else wiki_sub
-        exact_keys = (rel_lower, rel_no_ext, wiki_sub, wiki_sub_no_ext, candidate.slug.lower())
-        for key in exact_keys:
+        for key in (rel_lower, rel_no_ext, wiki_sub, wiki_sub_no_ext, candidate.slug.lower()):
             published_lookup[key] = ref
+            exact_keys.add(key)
 
-        filename_lower = Path(candidate.rel_path).name.lower()
-        stem_lower = Path(candidate.rel_path).stem.lower()
-        for short_key in (filename_lower, stem_lower):
-            if short_key not in published_lookup:
-                published_lookup[short_key] = ref
-            elif published_lookup[short_key] is not None and published_lookup[short_key].slug != ref.slug:
-                published_lookup[short_key] = None
+    short_key_refs: dict[str, list[PublishedNoteRef]] = {}
+    for candidate in candidates:
+        ref = published_lookup[candidate.rel_path.lower()]
+        if ref is None:
+            continue
+        for short_key in {
+            Path(candidate.rel_path).name.lower(),
+            Path(candidate.rel_path).stem.lower(),
+        }:
+            if short_key in exact_keys:
+                continue
+            short_key_refs.setdefault(short_key, []).append(ref)
+
+    for short_key, refs in short_key_refs.items():
+        published_lookup[short_key] = refs[0] if len(refs) == 1 else None
 
     assets: dict[str, bytes] = {}
     exported_asset_info_by_rel: dict[str, dict[str, str]] = {}
@@ -472,6 +441,13 @@ def export_public_bundle(
             info = export_asset(raw_asset.strip())
             spotlight_asset = {"path": info["assetPath"], "kind": info["kind"]}
 
+        raw_sources = candidate.frontmatter.get("sources")
+        if raw_sources is not None:
+            check_source_ref_safety(
+                raw_sources,
+                f"{candidate.rel_path} (frontmatter sources)",
+            )
+
         related_slugs: set[str] = set()
         raw_related = candidate.frontmatter.get("related")
         related_items: list[str] = []
@@ -527,64 +503,41 @@ def export_public_bundle(
     for item in prepared:
         candidate = item["candidate"]
         sanitized = item["sanitized"]
-        spotlight_asset = item["spotlight_asset"]
-        summary = item["summary"]
-        read_min = item["read_min"]
-        tags_list = item["tags_list"]
         links_to_list = sorted(links_to_by_slug[candidate.slug])
         backlinks_list = sorted(backlinks_by_slug[candidate.slug])
         embeds_list = list(sanitized.embeds)
         mermaid_list = list(sanitized.mermaid_blocks)
 
-        note_hash_payload = {
+        base_meta = {
             "slug": candidate.slug,
             "title": candidate.title,
-            "summary": summary,
-            "tags": tags_list,
+            "summary": item["summary"],
+            "tags": item["tags_list"],
             "spotlight": candidate.spotlight,
             "spotlightOrder": candidate.spotlight_order,
-            "spotlightAsset": spotlight_asset,
+            "spotlightAsset": item["spotlight_asset"],
             "updatedAt": candidate.updated_at,
-            "readMin": read_min,
+            "readMin": item["read_min"],
             "linksTo": links_to_list,
             "backlinks": backlinks_list,
+        }
+        body_fields = {
             "markdown": sanitized.markdown,
             "embeds": embeds_list,
             "mermaidBlocks": mermaid_list,
         }
-        note_content_hash = hashlib.sha256(_canonical_json_bytes(note_hash_payload)).hexdigest()
+        note_content_hash = hashlib.sha256(
+            _canonical_json_bytes({**base_meta, **body_fields})
+        ).hexdigest()
 
-        note_doc = {
-            "slug": candidate.slug,
-            "title": candidate.title,
-            "summary": summary,
-            "tags": tags_list,
-            "spotlight": candidate.spotlight,
-            "spotlightOrder": candidate.spotlight_order,
-            "spotlightAsset": spotlight_asset,
-            "updatedAt": candidate.updated_at,
-            "readMin": read_min,
-            "linksTo": links_to_list,
-            "backlinks": backlinks_list,
+        notes_by_slug[candidate.slug] = {
+            **base_meta,
             "contentHash": note_content_hash,
-            "markdown": sanitized.markdown,
-            "embeds": embeds_list,
-            "mermaidBlocks": mermaid_list,
+            **body_fields,
         }
-        notes_by_slug[candidate.slug] = note_doc
         manifest_notes.append(
             {
-                "slug": candidate.slug,
-                "title": candidate.title,
-                "summary": summary,
-                "tags": tags_list,
-                "spotlight": candidate.spotlight,
-                "spotlightOrder": candidate.spotlight_order,
-                "spotlightAsset": spotlight_asset,
-                "updatedAt": candidate.updated_at,
-                "readMin": read_min,
-                "linksTo": links_to_list,
-                "backlinks": backlinks_list,
+                **base_meta,
                 "contentPath": f"notes/{candidate.slug}.json",
                 "contentHash": note_content_hash,
             }

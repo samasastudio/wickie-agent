@@ -640,6 +640,15 @@ class TestExportPublicDelivery(unittest.TestCase):
         )
         self.assertEqual(decision.action, "approve", msg=decision.message)
 
+    def test_validate_bundle_paths_rejects_unsafe_paths_and_git_dir(self) -> None:
+        from wickie_agent.publish.delivery import DeliveryError, _validate_bundle_paths
+
+        _validate_bundle_paths({"manifest.json": b"{}", "notes/a.json": b"{}"})
+        for bad_path in ("", "/abs.json", "../escape.json", "a\\b.json", ".git/config"):
+            with self.subTest(bad_path=bad_path):
+                with self.assertRaises(DeliveryError):
+                    _validate_bundle_paths({bad_path: b"x"})
+
 
 if __name__ == "__main__":
     unittest.main()

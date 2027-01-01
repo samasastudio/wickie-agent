@@ -226,6 +226,7 @@ class TestRemoteBundle(unittest.TestCase):
             "https://notes.samjohnson.sh",
             "Firestore",
             "Vite",
+            "newly added Wiki Page",
         ):
             self.assertIn(required, adr_0006_text, f"Missing {required!r} in ADR-0006")
 

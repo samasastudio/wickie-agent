@@ -12,19 +12,25 @@ from typing import Any
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
-from wickie_agent.lint.checker import FENCE_RE, INLINE_CODE_RE, WIKILINK_RE
 from wickie_agent.vault_contract import (
+    ALLOWED_ASSET_DIRS,
     ASSET_KIND_BY_EXT,
     CHANGELOG_FILE,
-    DAILY_DIR,
-    INBOX_DIR,
+    INLINE_CODE_RE,
+    MEMORY_FILE,
     OB_AUTH_TOKEN_ENV_VAR,
     OB_VAULT_PASSWORD_ENV_VAR,
     PRIVATE_ZONE_DIR,
+    PROTECTED_EMBED_ROOTS,
+    REFERENCE_ONLY_ASSET_EXTS,
     SOURCES_DIR,
     TAG_REGISTRY_FILE,
     TODO_FILE,
+    WIKI_LINT_REPORT_PREFIX,
+    WIKILINK_RE,
     WIKISPACE_DIR,
+    is_private_zone_rel,
+    iter_markdown_lines_with_fences,
     slugify_stem,
     validate_public_asset_path,
 )
@@ -32,12 +38,10 @@ from wickie_agent.vault_contract import (
 AssetExportCallback = Callable[[str], dict[str, str]]
 
 _EMBED_OR_WIKILINK_RE = re.compile(r"(!?)" + WIKILINK_RE.pattern)
-_PROTECTED_EMBED_ROOTS = frozenset({INBOX_DIR, DAILY_DIR, ".obsidian", ".git", ".trash"})
 _PROTECTED_EMBED_FILES = frozenset({CHANGELOG_FILE, TAG_REGISTRY_FILE, TODO_FILE})
 _NON_MARKDOWN_EMBED_EXTS = frozenset(
     {
         *ASSET_KIND_BY_EXT.keys(),
-        ".gif",
         ".pdf",
         ".mp3",
         ".wav",
@@ -49,6 +53,13 @@ _NON_MARKDOWN_EMBED_EXTS = frozenset(
         ".csv",
         ".zip",
     }
+)
+_TRAILING_EXT_RE = re.compile(r"(?<=.)\.[A-Za-z0-9]{1,8}$")
+_HTTP_URL_RE = re.compile(r"https?://[^\s\"'<>()]+", re.IGNORECASE)
+_TRAVERSAL_SEG_RE = re.compile(r"(?:^|[\\/])\.\.(?:[\\/]|$)")
+_PRIVATE_ZONE_REF_RE = re.compile(
+    rf"(?<![A-Za-z0-9_-]){re.escape(PRIVATE_ZONE_DIR)}/",
+    re.IGNORECASE,
 )
 
 
@@ -62,7 +73,7 @@ class ExportLeakError(ExportError):
 
 @dataclass(frozen=True)
 class PublishedNoteRef:
-    """Public metadata for resolving wikilinks and canvas nodes to published notes."""
+    """Public metadata for resolving wikilinks and canvas nodes to published Field Notes."""
 
     slug: str
     title: str
@@ -71,7 +82,7 @@ class PublishedNoteRef:
 
 @dataclass(frozen=True)
 class SanitizedMarkdown:
-    """Result of sanitizing a note Markdown body or canvas text block."""
+    """Result of sanitizing a Field Note Markdown body or canvas text block."""
 
     markdown: str
     links_to: tuple[str, ...]
@@ -90,7 +101,7 @@ def humanize_target_name(raw_target: str) -> str:
     elif Path(name).suffix.lower() in ASSET_KIND_BY_EXT or lower_name.endswith(".base"):
         stem = Path(name).stem
     else:
-        stem = name
+        stem = _TRAILING_EXT_RE.sub("", name)
     cleaned = re.sub(r"[-_]+", " ", stem).strip()
     return re.sub(r"\s+", " ", cleaned) or "note"
 
@@ -109,11 +120,46 @@ def _normalize_and_check_ref(raw_target: str, source_context: str) -> str:
         cleaned = cleaned[2:]
     cleaned = cleaned.lstrip("/")
     clean_parts = cleaned.split("/") if cleaned else []
-    if clean_parts and clean_parts[0].lower() == PRIVATE_ZONE_DIR:
+    if clean_parts and is_private_zone_rel(cleaned):
         raise ExportError(
             f"Private Zone reference blocked in '{source_context}': '{raw_target}'."
         )
     return cleaned
+
+
+def _iter_nested_strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Mapping):
+        collected: list[str] = []
+        for nested in value.values():
+            collected.extend(_iter_nested_strings(nested))
+        return collected
+    if isinstance(value, (list, tuple)):
+        collected = []
+        for nested in value:
+            collected.extend(_iter_nested_strings(nested))
+        return collected
+    return []
+
+
+def check_source_ref_safety(raw_value: Any, source_context: str) -> None:
+    """Fail closed if frontmatter sources contain Private Zone or traversal references."""
+    for text in _iter_nested_strings(raw_value):
+        if "\x00" in text:
+            raise ExportError(f"Null byte in reference inside '{source_context}'.")
+        for match in WIKILINK_RE.finditer(text):
+            target_part = match.group(1).split("|", 1)[0].split("#", 1)[0]
+            _normalize_and_check_ref(target_part, source_context)
+        non_url_text = _HTTP_URL_RE.sub(" ", text)
+        if _TRAVERSAL_SEG_RE.search(non_url_text):
+            raise ExportError(
+                f"Vault traversal reference blocked in '{source_context}': '{text}'."
+            )
+        if _PRIVATE_ZONE_REF_RE.search(non_url_text):
+            raise ExportError(
+                f"Private Zone reference blocked in '{source_context}': '{text}'."
+            )
 
 
 def resolve_published_ref(
@@ -129,53 +175,16 @@ def resolve_published_ref(
     return cleaned, ref
 
 
-def _resolve_asset_embed_candidate(
+def _resolve_bare_asset_candidates(
     cleaned_target: str,
     vault_root: Path,
     source_context: str,
+    *,
+    require_found: bool,
 ) -> str | None:
-    """Resolve explicit or unambiguous wiki/assets shorthand path for an embed."""
-    lower = cleaned_target.lower()
-    suffix = Path(lower).suffix
-
-    # Explicit protected prefixes other than wiki/ and sources/assets/ fail closed.
-    if "/" in cleaned_target:
-        first_seg = cleaned_target.split("/", 1)[0].lower()
-        if first_seg in _PROTECTED_EMBED_ROOTS:
-            raise ExportError(
-                f"Disallowed embed from protected area in '{source_context}': '{cleaned_target}'."
-            )
-        if first_seg == SOURCES_DIR and not lower.startswith(f"{SOURCES_DIR}/assets/"):
-            raise ExportError(
-                f"Disallowed embed under '{SOURCES_DIR}/' in '{source_context}': '{cleaned_target}'."
-            )
-    elif lower in _PROTECTED_EMBED_FILES:
-        raise ExportError(
-            f"Disallowed embed of protected file in '{source_context}': '{cleaned_target}'."
-        )
-
-    is_explicit_asset_dir = lower.startswith(
-        (f"{WIKISPACE_DIR}/assets/", f"{SOURCES_DIR}/assets/")
-    )
-    if suffix == ".base":
-        return None
-    if not is_explicit_asset_dir and suffix not in _NON_MARKDOWN_EMBED_EXTS:
-        # Unpublished Markdown note, system file, or extensionless note embed.
-        return None
-
-    if "/" in cleaned_target:
-        validated_rel, _, asset_err = validate_public_asset_path(
-            cleaned_target,
-            vault_root,
-            require_exists=True,
-        )
-        if asset_err is not None or validated_rel is None:
-            raise ExportError(f"Invalid embed in '{source_context}': {asset_err}")
-        return validated_rel
-
-    # Bare filename shorthand: check wiki/assets/<name> (and wiki/<name> for .html/.canvas).
+    suffix = Path(cleaned_target).suffix.lower()
     candidates = [f"{WIKISPACE_DIR}/assets/{cleaned_target}"]
-    if suffix in {".html", ".canvas"}:
+    if suffix in REFERENCE_ONLY_ASSET_EXTS:
         candidates.append(f"{WIKISPACE_DIR}/{cleaned_target}")
 
     existing_matches: list[str] = []
@@ -195,12 +204,64 @@ def _resolve_asset_embed_candidate(
         return existing_matches[0]
     if len(existing_matches) > 1:
         raise ExportError(
-            f"Ambiguous embed shorthand '{cleaned_target}' in '{source_context}': "
+            f"Ambiguous asset shorthand '{cleaned_target}' in '{source_context}': "
             f"{', '.join(existing_matches)}."
         )
-    raise ExportError(
-        f"Invalid or missing asset embed '{cleaned_target}' in '{source_context}': "
-        f"{first_err or 'not found inside allowed asset directories.'}"
+    if require_found:
+        raise ExportError(
+            f"Invalid or missing asset embed '{cleaned_target}' in '{source_context}': "
+            f"{first_err or 'not found inside allowed asset directories.'}"
+        )
+    return None
+
+
+def _resolve_asset_embed_candidate(
+    cleaned_target: str,
+    vault_root: Path,
+    source_context: str,
+) -> str | None:
+    """Resolve explicit or unambiguous asset shorthand path for an embed."""
+    lower = cleaned_target.lower()
+    suffix = Path(lower).suffix
+
+    # Explicit protected prefixes other than wiki/ and sources/assets/ fail closed.
+    if "/" in cleaned_target:
+        first_seg = cleaned_target.split("/", 1)[0].lower()
+        if first_seg in PROTECTED_EMBED_ROOTS:
+            raise ExportError(
+                f"Disallowed embed from protected area in '{source_context}': '{cleaned_target}'."
+            )
+        if first_seg == SOURCES_DIR and not lower.startswith(f"{SOURCES_DIR}/assets/"):
+            raise ExportError(
+                f"Disallowed embed under '{SOURCES_DIR}/' in '{source_context}': '{cleaned_target}'."
+            )
+    elif lower in _PROTECTED_EMBED_FILES:
+        raise ExportError(
+            f"Disallowed embed of protected file in '{source_context}': '{cleaned_target}'."
+        )
+
+    is_explicit_asset_dir = lower.startswith(tuple(d.lower() for d in ALLOWED_ASSET_DIRS))
+    if suffix == ".base":
+        return None
+    if not is_explicit_asset_dir and suffix not in _NON_MARKDOWN_EMBED_EXTS:
+        # Unpublished Markdown Wiki Page, system file, or extensionless Wiki Page embed.
+        return None
+
+    if "/" in cleaned_target:
+        validated_rel, _, asset_err = validate_public_asset_path(
+            cleaned_target,
+            vault_root,
+            require_exists=True,
+        )
+        if asset_err is not None or validated_rel is None:
+            raise ExportError(f"Invalid embed in '{source_context}': {asset_err}")
+        return validated_rel
+
+    return _resolve_bare_asset_candidates(
+        cleaned_target,
+        vault_root,
+        source_context,
+        require_found=True,
     )
 
 
@@ -245,7 +306,7 @@ def _rewrite_non_code_segment(
             alt = alias if alias is not None else humanize_target_name(Path(candidate).name)
             return f"![{alt}]({embed_info['assetPath']})"
 
-        # Same-note heading link (e.g. [[#Overview]]).
+        # Same-page heading link (e.g. [[#Overview]]).
         if not cleaned and heading is not None:
             anchor = slugify_stem(heading)
             label = alias if alias is not None else heading
@@ -259,7 +320,7 @@ def _rewrite_non_code_segment(
             href = f"/field-notes/{ref.slug}#{anchor}" if anchor else f"/field-notes/{ref.slug}"
             return f"[{label}]({href})"
 
-        # Downgrade unpublished notes/sources/system refs to plain text with zero link markup.
+        # Downgrade unpublished Wiki Pages/Sources/system refs to plain text with zero link markup.
         if alias is not None:
             return alias
         return humanize_target_name(cleaned)
@@ -309,6 +370,23 @@ def _rewrite_line_preserving_inline_code(
     return "".join(parts)
 
 
+def _append_mermaid_block(
+    mermaid_blocks: list[dict[str, Any]],
+    mermaid_lines: list[str],
+) -> None:
+    while mermaid_lines and not mermaid_lines[-1].strip():
+        mermaid_lines.pop()
+    code = "\n".join(mermaid_lines)
+    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()[:12]
+    mermaid_blocks.append(
+        {
+            "index": len(mermaid_blocks),
+            "hash": digest,
+            "code": code,
+        }
+    )
+
+
 def sanitize_markdown_body(
     body: str,
     *,
@@ -326,25 +404,11 @@ def sanitize_markdown_body(
     embeds_map: dict[tuple[str, str], dict[str, str]] = {}
     mermaid_blocks: list[dict[str, Any]] = []
 
-    active_fence_char: str | None = None
-    active_fence_len = 0
     active_fence_is_mermaid = False
     mermaid_lines: list[str] = []
 
-    for line in lines:
-        fence_match = FENCE_RE.match(line)
-        if active_fence_char is None:
-            if fence_match is not None:
-                marker = fence_match.group(1)
-                info = line[fence_match.end() :].strip()
-                if not (marker[0] == "`" and "`" in info):
-                    active_fence_char = marker[0]
-                    active_fence_len = len(marker)
-                    lang = info.split()[0].lower() if info else ""
-                    active_fence_is_mermaid = lang == "mermaid"
-                    mermaid_lines = []
-                    output_lines.append(line)
-                    continue
+    for _, line, event, info in iter_markdown_lines_with_fences(lines):
+        if event == "outside":
             output_lines.append(
                 _rewrite_line_preserving_inline_code(
                     line,
@@ -359,29 +423,21 @@ def sanitize_markdown_body(
             continue
 
         output_lines.append(line)
-        if fence_match is not None:
-            marker = fence_match.group(1)
-            trailing = line[fence_match.end() :].strip()
-            if marker[0] == active_fence_char and len(marker) >= active_fence_len and not trailing:
-                if active_fence_is_mermaid:
-                    while mermaid_lines and not mermaid_lines[-1].strip():
-                        mermaid_lines.pop()
-                    code = "\n".join(mermaid_lines)
-                    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()[:12]
-                    mermaid_blocks.append(
-                        {
-                            "index": len(mermaid_blocks),
-                            "hash": digest,
-                            "code": code,
-                        }
-                    )
-                active_fence_char = None
-                active_fence_len = 0
-                active_fence_is_mermaid = False
-                mermaid_lines = []
-                continue
-        if active_fence_is_mermaid:
-            mermaid_lines.append(line)
+        if event == "open":
+            lang = info.split()[0].lower() if info else ""
+            active_fence_is_mermaid = lang == "mermaid"
+            mermaid_lines = []
+        elif event == "inside":
+            if active_fence_is_mermaid:
+                mermaid_lines.append(line)
+        elif event == "close":
+            if active_fence_is_mermaid:
+                _append_mermaid_block(mermaid_blocks, mermaid_lines)
+            active_fence_is_mermaid = False
+            mermaid_lines = []
+
+    if active_fence_is_mermaid:
+        _append_mermaid_block(mermaid_blocks, mermaid_lines)
 
     embeds_sorted = tuple(
         sorted(embeds_map.values(), key=lambda item: (item["assetPath"], item["original"]))
@@ -399,23 +455,26 @@ _XLINK_NS = "http://www.w3.org/1999/xlink"
 _SVG_FORBIDDEN_ELEMENTS = frozenset(
     {"script", "foreignobject", "iframe", "object", "embed"}
 )
-_SVG_URI_ATTRS = frozenset({"href", "src", "action", "formaction"})
+_SVG_URI_ATTRS = frozenset({"href", "src", "action", "formaction", "base"})
 _SVG_ENTITY_RE = re.compile(r"<!\s*ENTITY\b", re.IGNORECASE)
 _SVG_DOCTYPE_RE = re.compile(r"<!\s*DOCTYPE\b[^>]*>", re.IGNORECASE | re.DOTALL)
 _SVG_DOCTYPE_START_RE = re.compile(r"<!\s*DOCTYPE\b", re.IGNORECASE)
 _SVG_SAFE_DATA_URI_RE = re.compile(
-    r"^data:image/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$",
+    r"^data:image/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$",
     re.IGNORECASE,
 )
 _SVG_SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
-_CSS_IMPORT_RE = re.compile(r"@import\b[^;]*(?:;|$)", re.IGNORECASE)
+_CSS_IMPORT_RE = re.compile(
+    r"""@import\b(?:[^;"']|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*(?:;|$)""",
+    re.IGNORECASE,
+)
 _CSS_URL_RE = re.compile(
     r"url\(\s*(?:'([^']*)'|\"([^\"]*)\"|([^)]*))\s*\)",
     re.IGNORECASE,
 )
 _CSS_EXPR_START_RE = re.compile(r"expression\s*\(", re.IGNORECASE)
 _CSS_DANGEROUS_SCHEME_RE = re.compile(
-    r"(?:javascript|vbscript)\s*:|data\s*:\s*(?!image/(?:png|jpeg|jpg|webp|gif);base64,)",
+    r"(?:javascript|vbscript)\s*:|data\s*:\s*(?!image/(?:png|jpeg|jpg|webp);base64,)",
     re.IGNORECASE,
 )
 
@@ -559,18 +618,12 @@ def _resolve_canvas_asset_node(
     if suffix not in ASSET_KIND_BY_EXT:
         return None
     if "/" not in cleaned_file:
-        candidates = [f"{WIKISPACE_DIR}/assets/{cleaned_file}"]
-        if suffix in {".html", ".canvas"}:
-            candidates.append(f"{WIKISPACE_DIR}/{cleaned_file}")
-        for candidate in candidates:
-            validated_rel, _, asset_err = validate_public_asset_path(
-                candidate,
-                vault_root,
-                require_exists=True,
-            )
-            if asset_err is None and validated_rel is not None:
-                return validated_rel
-        return None
+        return _resolve_bare_asset_candidates(
+            cleaned_file,
+            vault_root,
+            source_context,
+            require_found=False,
+        )
 
     validated_rel, _, asset_err = validate_public_asset_path(
         cleaned_file,
@@ -581,7 +634,7 @@ def _resolve_canvas_asset_node(
         return validated_rel
 
     lower = cleaned_file.lower()
-    if lower.startswith((f"{WIKISPACE_DIR}/assets/", f"{SOURCES_DIR}/assets/")):
+    if lower.startswith(tuple(d.lower() for d in ALLOWED_ASSET_DIRS)):
         raise ExportError(f"Invalid canvas asset reference in '{source_context}': {asset_err}")
     return None
 
@@ -609,6 +662,15 @@ def sanitize_canvas(
         raise ExportError(
             f"JSON Canvas '{source_context}' must contain list 'nodes' and 'edges'."
         )
+
+    def _sanitize_text(raw_text: str) -> str:
+        return sanitize_markdown_body(
+            raw_text,
+            published_lookup=published_lookup,
+            vault_root=vault_root,
+            export_asset=export_asset,
+            source_context=source_context,
+        ).markdown
 
     sanitized_nodes: list[dict[str, Any]] = []
     for raw_node in raw_nodes:
@@ -643,26 +705,14 @@ def sanitize_canvas(
 
         elif node_type == "text":
             if isinstance(node.get("text"), str):
-                node["text"] = sanitize_markdown_body(
-                    node["text"],
-                    published_lookup=published_lookup,
-                    vault_root=vault_root,
-                    export_asset=export_asset,
-                    source_context=source_context,
-                ).markdown
+                node["text"] = _sanitize_text(node["text"])
 
         elif node_type == "link":
             node["url"] = _validate_canvas_link_url(node.get("url"), source_context)
 
         elif node_type == "group":
             if isinstance(node.get("label"), str):
-                node["label"] = sanitize_markdown_body(
-                    node["label"],
-                    published_lookup=published_lookup,
-                    vault_root=vault_root,
-                    export_asset=export_asset,
-                    source_context=source_context,
-                ).markdown
+                node["label"] = _sanitize_text(node["label"])
             if "background" in node and isinstance(node["background"], str) and node["background"]:
                 cleaned_bg = _normalize_and_check_ref(node["background"], source_context)
                 validated_bg, _, bg_err = validate_public_asset_path(
@@ -674,24 +724,42 @@ def sanitize_canvas(
                     raise ExportError(
                         f"Invalid canvas group background in '{source_context}': {bg_err}"
                     )
+                bg_kind = ASSET_KIND_BY_EXT.get(Path(validated_bg).suffix.lower())
+                if bg_kind not in {"svg", "image"}:
+                    raise ExportError(
+                        f"Disallowed canvas group background kind '{bg_kind}' in "
+                        f"'{source_context}': '{validated_bg}'."
+                    )
                 bg_info = export_asset(validated_bg)
                 node["background"] = bg_info["assetPath"]
 
         sanitized_nodes.append(node)
 
+    sanitized_edges: list[Any] = []
+    for raw_edge in raw_edges:
+        if isinstance(raw_edge, dict):
+            edge = dict(raw_edge)
+            if isinstance(edge.get("label"), str):
+                edge["label"] = _sanitize_text(edge["label"])
+            sanitized_edges.append(edge)
+        else:
+            sanitized_edges.append(raw_edge)
+
     sanitized_doc = dict(parsed)
     sanitized_doc["nodes"] = sanitized_nodes
-    sanitized_doc["edges"] = [dict(edge) if isinstance(edge, dict) else edge for edge in raw_edges]
+    sanitized_doc["edges"] = sanitized_edges
     return (json.dumps(sanitized_doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode(
         "utf-8"
     )
 
 
-_BINARY_RASTER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif"})
+_BINARY_RASTER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+_MEMORY_STEM = Path(MEMORY_FILE).stem
+_LINT_REPORT_BASENAME = Path(WIKI_LINT_REPORT_PREFIX).name
 _LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("private_zone_ref", re.compile(r"(?<![A-Za-z0-9_-])private/", re.IGNORECASE)),
-    ("wickie_memory_ref", re.compile(r"_wickie-memory", re.IGNORECASE)),
-    ("lint_report_ref", re.compile(r"lint-report-", re.IGNORECASE)),
+    ("private_zone_ref", _PRIVATE_ZONE_REF_RE),
+    ("wickie_memory_ref", re.compile(re.escape(_MEMORY_STEM), re.IGNORECASE)),
+    ("lint_report_ref", re.compile(re.escape(_LINT_REPORT_BASENAME), re.IGNORECASE)),
     ("secret_tskey", re.compile(r"tskey-[A-Za-z0-9_-]{10}")),
     ("secret_gho", re.compile(r"gho_[A-Za-z0-9]{20}")),
     ("secret_ghp", re.compile(r"ghp_[A-Za-z0-9]{20}")),
@@ -709,22 +777,28 @@ def scan_bundle_for_leaks(
     env: Mapping[str, str],
 ) -> None:
     """Fail closed if any exported text/JSON/SVG/HTML/canvas file contains forbidden content."""
-    active_secrets = [
-        (var_name, val)
-        for var_name in _RUNTIME_SECRET_ENV_VARS
-        if len(val := env.get(var_name, "").strip()) >= 6
-    ]
+    active_secrets: list[tuple[str, tuple[str, ...]]] = []
+    for var_name in _RUNTIME_SECRET_ENV_VARS:
+        val = env.get(var_name, "").strip()
+        if len(val) < 6:
+            continue
+        escaped = json.dumps(val)[1:-1]
+        forms = (val,) if escaped == val else (val, escaped)
+        active_secrets.append((var_name, forms))
+
     for rel_path, content in sorted(files.items()):
         if Path(rel_path).suffix.lower() in _BINARY_RASTER_EXTS:
             continue
         text = content.decode("utf-8", errors="replace")
+        non_url_text = _HTTP_URL_RE.sub(" ", text)
         for rule_code, pattern in _LEAK_PATTERNS:
-            if pattern.search(text):
+            haystack = non_url_text if rule_code == "private_zone_ref" else text
+            if pattern.search(haystack):
                 raise ExportLeakError(
                     f"Leak scan blocked '{rel_path}': matched rule '{rule_code}'."
                 )
-        for var_name, secret_val in active_secrets:
-            if secret_val in text:
+        for var_name, forms in active_secrets:
+            if any(candidate in text for candidate in forms):
                 raise ExportLeakError(
                     f"Leak scan blocked '{rel_path}': matched active credential {var_name}."
                 )

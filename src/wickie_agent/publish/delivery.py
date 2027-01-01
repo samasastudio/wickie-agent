@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from wickie_agent.publish.exporter import ExportedBundle
 from wickie_agent.sync.snapshot import build_clean_git_env
-from wickie_agent.vault_contract import DEFAULT_PUBLISH_BRANCH
+from wickie_agent.vault_contract import DEFAULT_PUBLISH_BRANCH, is_safe_rel_path
 
 _BASE_GIT_CONFIG = (
     "-c",
@@ -101,15 +101,7 @@ def _validate_target_repo(target_repo: str) -> str:
 
 def _validate_bundle_paths(files: Mapping[str, bytes]) -> None:
     for rel_path in files:
-        if (
-            not rel_path
-            or rel_path.startswith("/")
-            or "\\" in rel_path
-            or "\x00" in rel_path
-        ):
-            raise DeliveryError(f"Unsafe bundle path '{rel_path}'.")
-        parts = rel_path.split("/")
-        if any(part in ("", ".", "..") for part in parts) or parts[0] == ".git":
+        if not is_safe_rel_path(rel_path) or rel_path.split("/")[0] == ".git":
             raise DeliveryError(f"Unsafe bundle path '{rel_path}'.")
 
 

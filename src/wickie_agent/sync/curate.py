@@ -6,17 +6,17 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from wickie_agent.sync.ob_client import assert_no_private_zone
+from wickie_agent.sync.snapshot import BaselineSnapshot
 from wickie_agent.vault_contract import (
-    CURATION_FRONTMATTER_KEYS,
-    PRIVATE_ZONE_DIR,
     WIKISPACE_DIR,
+    find_duplicate_wiki_slugs,
     is_curatable_wiki_page,
-    is_wiki_page_published,
     replace_curation_frontmatter,
-    resolve_note_slug,
     split_frontmatter,
     validate_curation_frontmatter_edit,
     validate_slug,
+    validate_symlink_within_vault,
 )
 
 
@@ -75,22 +75,9 @@ def _resolve_curatable_target(vault_root: Path, raw_rel_path: str) -> tuple[str,
             f"Target '{raw_rel_path}' is not a curatable Wiki Page under '{WIKISPACE_DIR}/'."
         )
 
-    current = vault_root
-    for part in normalized.split("/"):
-        current = current / part
-        if current.is_symlink():
-            target = current.resolve(strict=False)
-            if not target.is_relative_to(vault_root):
-                raise ValueError(
-                    f"Symlink '{normalized}' resolves outside Fresnel vault root."
-                )
-            rel_target = target.relative_to(vault_root).as_posix()
-            if rel_target == PRIVATE_ZONE_DIR or rel_target.startswith(
-                f"{PRIVATE_ZONE_DIR}/"
-            ):
-                raise ValueError(
-                    f"Symlink '{normalized}' targets Private Zone '{PRIVATE_ZONE_DIR}/'."
-                )
+    symlink_err = validate_symlink_within_vault(vault_root, normalized)
+    if symlink_err is not None:
+        raise ValueError(symlink_err[1])
 
     resolved = (vault_root / normalized).resolve(strict=False)
     if not resolved.is_relative_to(vault_root):
@@ -110,60 +97,13 @@ def _check_slug_uniqueness(
     target_rel: str,
     updated_fm: Mapping[str, Any],
 ) -> None:
-    target_published = is_wiki_page_published(target_rel, updated_fm)
-    target_explicit = (
-        updated_fm["slug"]
-        if isinstance(updated_fm.get("slug"), str) and updated_fm.get("slug")
-        else None
-    )
-    target_resolved = (
-        resolve_note_slug(target_rel, updated_fm)
-        if target_published or target_explicit is not None
-        else None
-    )
-    if target_resolved is None and target_explicit is None:
-        return
-
-    wiki_root = vault_root / WIKISPACE_DIR
-    if not wiki_root.is_dir():
-        return
-
-    for path in sorted(wiki_root.rglob("*")):
-        if path.is_symlink() or not path.is_file():
-            continue
-        rel = path.relative_to(vault_root).as_posix()
-        if rel == target_rel:
-            continue
-        if any(part.startswith(".") for part in path.relative_to(vault_root).parts):
-            continue
-        if not is_curatable_wiki_page(rel):
-            continue
-        try:
-            other_fm, _, err = split_frontmatter(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError):
-            continue
-        if err is not None:
-            continue
-
-        other_explicit = (
-            other_fm["slug"]
-            if isinstance(other_fm.get("slug"), str) and other_fm.get("slug")
-            else None
-        )
-        if target_explicit is not None and other_explicit == target_explicit:
-            raise ValueError(
-                f"Slug '{target_explicit}' is already assigned to '{rel}'."
-            )
-
-        if is_wiki_page_published(rel, other_fm):
-            try:
-                other_resolved = resolve_note_slug(rel, other_fm)
-            except ValueError:
-                continue
-            if target_resolved is not None and other_resolved == target_resolved:
-                raise ValueError(
-                    f"Slug '{target_resolved}' collides with published Wiki Page '{rel}'."
-                )
+    for slug, paths in find_duplicate_wiki_slugs(
+        vault_root,
+        overrides={target_rel: updated_fm},
+    ):
+        if target_rel in paths:
+            others = ", ".join(path for path in paths if path != target_rel)
+            raise ValueError(f"Slug '{slug}' collides with '{others}'.")
 
 
 def curate_wiki_page(
@@ -171,20 +111,15 @@ def curate_wiki_page(
     raw_rel_path: str,
     updates: Mapping[str, Any],
     *,
+    baseline_dir: Path | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Update only allowlisted curation frontmatter keys on a Wiki Page."""
     if not updates:
         raise ValueError("Provide at least one curation flag to update or clear.")
 
-    disallowed = sorted(set(updates.keys()) - CURATION_FRONTMATTER_KEYS)
-    if disallowed:
-        joined = ", ".join(disallowed)
-        raise ValueError(
-            f"Frontmatter keys outside curation allowlist are blocked: {joined}."
-        )
-
     vault_root = vault_path.expanduser().resolve(strict=False)
+    assert_no_private_zone(vault_root)
     rel_path, target_path = _resolve_curatable_target(vault_root, raw_rel_path)
     original_text = target_path.read_text(encoding="utf-8")
 
@@ -199,6 +134,21 @@ def curate_wiki_page(
     )
     if validation_err is not None:
         raise ValueError(validation_err)
+
+    if baseline_dir is not None:
+        snapshot = BaselineSnapshot(vault_root, baseline_dir)
+        if snapshot.exists():
+            baseline_text = snapshot.read_baseline_text(rel_path)
+            if baseline_text is not None:
+                baseline_err = validate_curation_frontmatter_edit(
+                    baseline_text,
+                    updated_text,
+                    vault_root=vault_root,
+                )
+                if baseline_err is not None:
+                    raise ValueError(
+                        f"Baseline check failed for '{rel_path}': {baseline_err}"
+                    )
 
     updated_fm, _, parse_err = split_frontmatter(updated_text)
     if parse_err is not None:

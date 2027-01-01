@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -22,13 +23,16 @@ from wickie_agent.vault_contract import (
     SOURCES_DIR,
     TAG_REGISTRY_FILE,
     WIKISPACE_DIR,
+    find_duplicate_wiki_slugs,
+    is_companion_wiki_note,
     is_curatable_wiki_page,
+    is_private_zone_rel,
     is_wiki_page_published,
     parse_registered_tags,
-    resolve_note_slug,
     split_frontmatter,
     validate_curation_frontmatter_edit,
     validate_non_destructive_enrichment,
+    validate_symlink_within_vault,
     yaml_values_strictly_equal,
 )
 
@@ -107,27 +111,11 @@ def _check_symlink_safety(
     vault_root: Path,
     rel_path: str,
 ) -> GateViolation | None:
-    current = vault_root
-    for part in rel_path.split("/"):
-        current = current / part
-        if current.is_symlink():
-            target = current.resolve(strict=False)
-            if not target.is_relative_to(vault_root):
-                return GateViolation(
-                    path=rel_path,
-                    code="symlink_escape",
-                    message=f"Symlink '{rel_path}' resolves outside Fresnel vault root.",
-                )
-            rel_target = target.relative_to(vault_root).as_posix()
-            if rel_target == PRIVATE_ZONE_DIR or _is_under_dir(
-                rel_target, PRIVATE_ZONE_DIR
-            ):
-                return GateViolation(
-                    path=rel_path,
-                    code="private_zone_symlink",
-                    message=f"Symlink '{rel_path}' targets Private Zone '{PRIVATE_ZONE_DIR}/'.",
-                )
-    return None
+    err = validate_symlink_within_vault(vault_root, rel_path)
+    if err is None:
+        return None
+    code, message = err
+    return GateViolation(path=rel_path, code=code, message=message)
 
 
 def _check_memory_file(
@@ -482,7 +470,7 @@ def _check_path_for_mode(
             )
         ]
 
-    if rel_path == PRIVATE_ZONE_DIR or _is_under_dir(rel_path, PRIVATE_ZONE_DIR):
+    if is_private_zone_rel(rel_path):
         return [
             GateViolation(
                 path=rel_path,
@@ -636,6 +624,62 @@ def _check_path_for_mode(
     ]
 
 
+def _companion_stem(rel_path: str) -> str:
+    lower_name = Path(rel_path).name.lower()
+    if lower_name.endswith(".html.md"):
+        return lower_name[:-8]
+    if lower_name.endswith(".md"):
+        return lower_name[:-3]
+    return Path(lower_name).stem
+
+
+def _frontmatter_key_changed(
+    base_fm: Mapping[str, Any],
+    cur_fm: Mapping[str, Any],
+    key: str,
+) -> bool:
+    base_has = key in base_fm
+    cur_has = key in cur_fm
+    return (base_has != cur_has) or (
+        base_has and not yaml_values_strictly_equal(base_fm[key], cur_fm[key])
+    )
+
+
+def _check_companion_delete_replaced_by_public(
+    rel_path: str,
+    diff: VaultDiff,
+    vault_root: Path,
+) -> list[GateViolation]:
+    deleted_stem = _companion_stem(rel_path)
+    violations: list[GateViolation] = []
+    for added_rel in diff.added:
+        if not is_curatable_wiki_page(added_rel):
+            continue
+        if _companion_stem(added_rel) != deleted_stem:
+            continue
+        try:
+            added_text = (vault_root / added_rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            added_is_companion = False
+        else:
+            added_fm, _, added_err = split_frontmatter(added_text)
+            added_is_companion = added_err is None and is_companion_wiki_note(
+                added_rel, added_fm
+            )
+        if not added_is_companion:
+            violations.append(
+                GateViolation(
+                    path=rel_path,
+                    code="publish_state_frozen",
+                    message=(
+                        f"Autonomous modes cannot replace companion Wiki Page '{rel_path}' "
+                        f"with non-companion '{added_rel}'."
+                    ),
+                )
+            )
+    return violations
+
+
 def _check_wiki_publish_boundary_freeze(
     rel_path: str,
     diff: VaultDiff,
@@ -671,6 +715,8 @@ def _check_wiki_publish_boundary_freeze(
                     ),
                 )
             ]
+        if is_companion_wiki_note(rel_path, base_fm):
+            return _check_companion_delete_replaced_by_public(rel_path, diff, vault_root)
         return []
 
     try:
@@ -738,17 +784,31 @@ def _check_wiki_publish_boundary_freeze(
         ]
 
     violations: list[GateViolation] = []
-    base_has_publish = "publish" in base_fm
-    cur_has_publish = "publish" in cur_fm
-    publish_changed = (base_has_publish != cur_has_publish) or (
-        base_has_publish
-        and not yaml_values_strictly_equal(base_fm["publish"], cur_fm["publish"])
-    )
-    became_published = (not is_wiki_page_published(rel_path, base_fm)) and (
-        is_wiki_page_published(rel_path, cur_fm)
-    )
-    if publish_changed or became_published:
+    publish_state_changed = is_wiki_page_published(
+        rel_path, base_fm
+    ) != is_wiki_page_published(rel_path, cur_fm)
+    publish_key_changed = False
+
+    for key in sorted(AUTONOMOUS_FROZEN_CURATION_KEYS):
+        if not _frontmatter_key_changed(base_fm, cur_fm, key):
+            continue
+        if key == "publish":
+            publish_key_changed = True
+            continue
         violations.append(
+            GateViolation(
+                path=rel_path,
+                code="curation_metadata_frozen",
+                message=(
+                    f"Autonomous modes cannot add, change, or remove frozen curation "
+                    f"key '{key}' on '{rel_path}'."
+                ),
+            )
+        )
+
+    if publish_key_changed or publish_state_changed:
+        violations.insert(
+            0,
             GateViolation(
                 path=rel_path,
                 code="publish_state_frozen",
@@ -756,25 +816,8 @@ def _check_wiki_publish_boundary_freeze(
                     f"Autonomous modes cannot change publish state on '{rel_path}'. "
                     "Use Obsidian Properties or 'wickie-sync curate' instead."
                 ),
-            )
+            ),
         )
-
-    for key in sorted(AUTONOMOUS_FROZEN_CURATION_KEYS - {"publish"}):
-        base_has = key in base_fm
-        cur_has = key in cur_fm
-        if (base_has != cur_has) or (
-            base_has and not yaml_values_strictly_equal(base_fm[key], cur_fm[key])
-        ):
-            violations.append(
-                GateViolation(
-                    path=rel_path,
-                    code="curation_metadata_frozen",
-                    message=(
-                        f"Autonomous modes cannot add, change, or remove frozen curation "
-                        f"key '{key}' on '{rel_path}'."
-                    ),
-                )
-            )
 
     return violations
 
@@ -856,75 +899,20 @@ def _check_curate_slug_uniqueness(
     if not diff.modified:
         return []
     modified_set = set(diff.modified)
-    wiki_root = vault_root / WIKISPACE_DIR
-    if not wiki_root.is_dir():
-        return []
-
-    published_slugs: dict[str, list[str]] = {}
-    explicit_slugs: dict[str, list[str]] = {}
-
-    for path in sorted(wiki_root.rglob("*")):
-        if path.is_symlink() or not path.is_file():
-            continue
-        rel = path.relative_to(vault_root).as_posix()
-        if any(part.startswith(".") for part in path.relative_to(vault_root).parts):
-            continue
-        if not is_curatable_wiki_page(rel):
-            continue
-        try:
-            fm, _, err = split_frontmatter(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError):
-            continue
-        if err is not None:
-            continue
-
-        raw_slug = fm.get("slug")
-        if isinstance(raw_slug, str) and raw_slug:
-            explicit_slugs.setdefault(raw_slug, []).append(rel)
-
-        if is_wiki_page_published(rel, fm):
-            try:
-                resolved_slug = resolve_note_slug(rel, fm)
-            except ValueError:
-                continue
-            published_slugs.setdefault(resolved_slug, []).append(rel)
-
     violations: list[GateViolation] = []
-    emitted: set[tuple[str, str]] = set()
-    for slug, paths in sorted(published_slugs.items()):
-        if len(paths) < 2 or not (modified_set & set(paths)):
+    for slug, paths in find_duplicate_wiki_slugs(vault_root):
+        affected = sorted(modified_set & set(paths))
+        if not affected:
             continue
         others_text = ", ".join(paths)
-        for rel in sorted(modified_set & set(paths)):
-            if (rel, slug) not in emitted:
-                emitted.add((rel, slug))
-                violations.append(
-                    GateViolation(
-                        path=rel,
-                        code="duplicate_slug",
-                        message=(
-                            f"Published Field Note slug '{slug}' collides across: {others_text}."
-                        ),
-                    )
+        for rel in affected:
+            violations.append(
+                GateViolation(
+                    path=rel,
+                    code="duplicate_slug",
+                    message=f"Field Note slug '{slug}' collides across: {others_text}.",
                 )
-
-    for slug, paths in sorted(explicit_slugs.items()):
-        if len(paths) < 2 or not (modified_set & set(paths)):
-            continue
-        others_text = ", ".join(paths)
-        for rel in sorted(modified_set & set(paths)):
-            if (rel, slug) not in emitted:
-                emitted.add((rel, slug))
-                violations.append(
-                    GateViolation(
-                        path=rel,
-                        code="duplicate_slug",
-                        message=(
-                            f"Explicit slug override '{slug}' collides across: {others_text}."
-                        ),
-                    )
-                )
-
+            )
     return violations
 
 

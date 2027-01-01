@@ -173,6 +173,24 @@ class TestPublishBoundaryContract(unittest.TestCase):
             )
         )
 
+        # Case-insensitive system wiki and Private Zone classification
+        for sys_path in (
+            "wiki/INDEX.MD",
+            "wiki/_WICKIE-MEMORY.MD",
+            "wiki/LINT-REPORT-2026-12-20.MD",
+            "WIKI/index.md",
+        ):
+            with self.subTest(case_insensitive_sys=sys_path):
+                self.assertTrue(vault_contract.is_system_wiki_file(sys_path))
+                self.assertFalse(vault_contract.is_curatable_wiki_page(sys_path))
+
+        for priv_path in ("private", "private/secret.md", "PRIVATE/hidden.svg", "Private/a/b"):
+            with self.subTest(priv_path=priv_path):
+                self.assertTrue(vault_contract.is_private_zone_rel(priv_path))
+        for non_priv in ("private-notes/a.md", "wiki/private/a.md", "myprivate/a.md"):
+            with self.subTest(non_priv=non_priv):
+                self.assertFalse(vault_contract.is_private_zone_rel(non_priv))
+
     def test_slug_helpers(self) -> None:
         self.assertEqual(
             vault_contract.slugify_stem("Explicit Domain Steering_Beats! v2"),
@@ -237,6 +255,10 @@ class TestPublishBoundaryContract(unittest.TestCase):
             "wiki/assets/../visual.html",
             "wiki/./visual.html",
             "private/hidden.svg",
+            "PRIVATE/hidden.svg",
+            "wiki/sub/visual.html",
+            "wiki/sub/board.canvas",
+            "wiki/assets/anim.gif",
             "sources/raw.md",
             "sources/assets/notes.md",
             "inbox/assets/draft.png",
@@ -420,6 +442,58 @@ class TestPublishBoundaryContract(unittest.TestCase):
                     )
                 )
 
+    def test_replace_and_validate_preserves_untouched_yaml_formatting_byte_for_byte(
+        self,
+    ) -> None:
+        original = (
+            "---\n"
+            "# Header comment stays intact\n"
+            "title: 'Quoted Title'  # keep inline comment\n"
+            "tags: [ops, ai]\n"
+            'related: "[[Index]]"\n'
+            "slug: old-slug\n"
+            "---\n\n"
+            "# Quoted Title\n\n"
+            "Body stays untouched.\n"
+        )
+        updated, err = vault_contract.replace_curation_frontmatter(
+            original,
+            {"publish": True, "slug": None, "spotlightOrder": 2},
+        )
+        self.assertIsNone(err)
+        self.assertIn("# Header comment stays intact\n", updated)
+        self.assertIn("title: 'Quoted Title'  # keep inline comment\n", updated)
+        self.assertIn("tags: [ops, ai]\n", updated)
+        self.assertIn('related: "[[Index]]"\n', updated)
+        self.assertNotIn("slug:", updated)
+        self.assertIn("publish: true\n", updated)
+        self.assertIn("spotlightOrder: 2\n", updated)
+        self.assertIsNone(
+            vault_contract.validate_curation_frontmatter_edit(
+                original,
+                updated,
+                vault_root=self.vault,
+            )
+        )
+
+        # Stripping a comment or changing quoting on untouched key fails validation
+        comment_stripped = updated.replace("  # keep inline comment", "")
+        self.assertIsNotNone(
+            vault_contract.validate_curation_frontmatter_edit(
+                original,
+                comment_stripped,
+                vault_root=self.vault,
+            )
+        )
+        requoted = updated.replace("title: 'Quoted Title'", "title: Quoted Title")
+        self.assertIsNotNone(
+            vault_contract.validate_curation_frontmatter_edit(
+                original,
+                requoted,
+                vault_root=self.vault,
+            )
+        )
+
 
 class TestPublishBoundaryGate(unittest.TestCase):
     def setUp(self) -> None:
@@ -554,6 +628,46 @@ class TestPublishBoundaryGate(unittest.TestCase):
                 self.assertFalse(report.ok)
                 self.assertTrue(any(v.code == "publish_state_frozen" for v in report.violations))
                 path.write_text(orig, encoding="utf-8")
+
+            with self.subTest(mode=mode, case="add_companion_status_to_published"):
+                meta = self._record()
+                path = self.vault / "wiki" / "published-essay.md"
+                orig = path.read_text(encoding="utf-8")
+                path.write_text(
+                    orig.replace("---\ntags:", "---\nstatus: companion\ntags:"),
+                    encoding="utf-8",
+                )
+                report = self._eval(mode, meta)
+                self.assertFalse(report.ok)
+                self.assertTrue(any(v.code == "publish_state_frozen" for v in report.violations))
+                path.write_text(orig, encoding="utf-8")
+
+            with self.subTest(mode=mode, case="companion_html_md_delete_and_add_same_stem"):
+                comp_html_md = self.vault / "wiki" / "viz.html.md"
+                comp_html_md.write_text("# Viz Companion\n\nCompanion card.\n", encoding="utf-8")
+                meta = self._record()
+                comp_html_md.unlink()
+                replacement = self.vault / "wiki" / "viz.md"
+                replacement.write_text("# Viz Public\n\nNow public.\n", encoding="utf-8")
+                report = self._eval(mode, meta)
+                self.assertFalse(report.ok)
+                self.assertTrue(any(v.code == "publish_state_frozen" for v in report.violations))
+                replacement.unlink()
+
+            with self.subTest(mode=mode, case="companion_status_delete_and_add_same_stem"):
+                meta = self._record()
+                comp_path = self.vault / "wiki" / "companion.md"
+                orig = comp_path.read_text(encoding="utf-8")
+                comp_path.unlink()
+                replacement = self.vault / "wiki" / "sub" / "companion.md"
+                replacement.parent.mkdir(parents=True, exist_ok=True)
+                replacement.write_text("# Companion Public\n\nNow public.\n", encoding="utf-8")
+                report = self._eval(mode, meta)
+                self.assertFalse(report.ok)
+                self.assertTrue(any(v.code == "publish_state_frozen" for v in report.violations))
+                replacement.unlink()
+                replacement.parent.rmdir()
+                comp_path.write_text(orig, encoding="utf-8")
 
             with self.subTest(mode=mode, case="add_frozen_key_existing"):
                 for line in (
@@ -1008,6 +1122,66 @@ sys.exit(0)
                     str(self.baseline_dir),
                 )
                 self.assertNotEqual(res.returncode, 0, msg=f"Expected failure for {argv}")
+
+    def test_curate_blocks_private_zone_and_prior_unpushed_body_edit(self) -> None:
+        alpha = self.vault / "wiki" / "alpha.md"
+        orig = alpha.read_text(encoding="utf-8")
+
+        # Private Zone present on disk fails closed
+        priv_dir = self.vault / "private"
+        priv_dir.mkdir()
+        try:
+            res_priv = self._run_cli(
+                "curate",
+                "wiki/alpha.md",
+                "--publish",
+                "false",
+                "--path",
+                str(self.vault),
+                "--baseline-dir",
+                str(self.baseline_dir),
+            )
+            self.assertNotEqual(res_priv.returncode, 0)
+            self.assertEqual(alpha.read_text(encoding="utf-8"), orig)
+        finally:
+            priv_dir.rmdir()
+
+        # Prior un-pushed body edit caught early by --baseline-dir
+        edited = orig.replace("Exact alpha prose", "Un-pushed body edit")
+        alpha.write_text(edited, encoding="utf-8")
+        res_drift = self._run_cli(
+            "curate",
+            "wiki/alpha.md",
+            "--publish",
+            "false",
+            "--path",
+            str(self.vault),
+            "--baseline-dir",
+            str(self.baseline_dir),
+        )
+        self.assertNotEqual(res_drift.returncode, 0)
+        self.assertIn("body prose", res_drift.stderr.lower())
+        self.assertEqual(alpha.read_text(encoding="utf-8"), edited)
+        alpha.write_text(orig, encoding="utf-8")
+
+        # Non-existent baseline-dir still permits standalone local curate
+        missing_base = self.root / "no-baseline.git"
+        res_standalone = self._run_cli(
+            "curate",
+            "wiki/alpha.md",
+            "--publish",
+            "false",
+            "--dry-run",
+            "--path",
+            str(self.vault),
+            "--baseline-dir",
+            str(missing_base),
+        )
+        self.assertEqual(
+            res_standalone.returncode,
+            0,
+            msg=res_standalone.stderr + res_standalone.stdout,
+        )
 
 
 class TestPublicFieldNotesBase(unittest.TestCase):

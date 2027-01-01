@@ -14,8 +14,12 @@ from wickie_agent.vault_contract import (
     DEFAULT_INBOX_MAX_AGE_HOURS,
     EXCLUDED_SCAN_DIRS,
     INBOX_DIR,
+    INLINE_CODE_RE,
+    MD_LINK_RE,
     TAG_REGISTRY_FILE,
+    WIKILINK_RE,
     extract_frontmatter_tags,
+    iter_markdown_lines_with_fences,
     parse_registered_tags,
     split_frontmatter_lines,
 )
@@ -28,17 +32,13 @@ LintFindingCode = Literal[
     "stuck_inbox_item",
 ]
 
-WIKILINK_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
 YAML_QUOTED_OR_COMMENT_RE = re.compile(
     r'"(?:\\.|[^"\\])*"|\'(?:\'\'|[^\'])*\'|#.*$'
 )
 YAML_COMMENT_ONLY_RE = re.compile(
     r'("(?:\\.|[^"\\])*"|\'(?:\'\'|[^\'])*\')|#.*$'
 )
-INLINE_CODE_RE = re.compile(r"(`+)(.+?)\1")
-FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 URL_RE = re.compile(r"https?://\S+")
-MD_LINK_RE = re.compile(r"\[[^\]]*\]\([^)]*\)")
 INLINE_TAG_RE = re.compile(r"(?<![\w/#])#([A-Za-z][A-Za-z0-9_/-]*)")
 
 
@@ -130,29 +130,14 @@ def _strip_yaml_comments(raw_line: str) -> str:
 def _iter_non_code_body_lines(
     body_lines: tuple[tuple[int, str], ...],
 ) -> tuple[tuple[int, str], ...]:
+    raw_lines = [raw_line for _, raw_line in body_lines]
     visible: list[tuple[int, str]] = []
-    active_fence_char: str | None = None
-    active_fence_len = 0
-
-    for line_no, raw_line in body_lines:
-        fence_match = FENCE_RE.match(raw_line)
-        if fence_match:
-            marker = fence_match.group(1)
-            if active_fence_char is None:
-                active_fence_char = marker[0]
-                active_fence_len = len(marker)
-                continue
-            if marker[0] == active_fence_char and len(marker) >= active_fence_len:
-                active_fence_char = None
-                active_fence_len = 0
-                continue
-
-        if active_fence_char is not None:
+    for idx, raw_line, event, _ in iter_markdown_lines_with_fences(raw_lines):
+        if event != "outside":
             continue
-
+        line_no = body_lines[idx][0]
         cleaned_line = INLINE_CODE_RE.sub(" ", raw_line)
         visible.append((line_no, cleaned_line))
-
     return tuple(visible)
 
 

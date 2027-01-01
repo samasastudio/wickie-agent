@@ -224,6 +224,21 @@ printf 'Smoke spark.\n' > "${SCRATCH_VAULT}/inbox/smoke-spark.md"
   >/dev/null || fail_step "Scratch valid query dry-run gate unexpectedly failed."
 rm -f "${SCRATCH_VAULT}/inbox/smoke-spark.md"
 
+# Case B: Protected Artifact mutation must be rejected fail-closed
+cp "${SCRATCH_VAULT}/todo.md" "${SCRATCH_ROOT}/todo.md.orig"
+printf 'tampered\n' >> "${SCRATCH_VAULT}/todo.md"
+if "${SYNC_CMD}" push \
+  --mode query \
+  --dry-run \
+  --path "${SCRATCH_VAULT}" \
+  --baseline-dir "${SCRATCH_BASE}" \
+  --ob-bin "${OB_BIN}" \
+  >/dev/null 2>&1; then
+  fail_step "Scratch gate unexpectedly allowed Protected Artifact mutation."
+fi
+cp "${SCRATCH_ROOT}/todo.md.orig" "${SCRATCH_VAULT}/todo.md"
+log_step "OK: Protected Artifact mutation blocked fail-closed."
+
 # Case C: Publish Boundary freeze blocks autonomous compile from flipping publish: false to true
 cp "${SCRATCH_VAULT}/wiki/opted-out.md" "${SCRATCH_ROOT}/opted-out.md.orig"
 cat <<'EOF' > "${SCRATCH_VAULT}/wiki/opted-out.md"
@@ -271,17 +286,5 @@ assert "public-note" in slugs, f"Expected public-note in {slugs}"
 assert "opted-out" not in slugs, f"Unexpected opted-out in {slugs}"
 PY
 log_step "OK: export-public produced clean manifest (schemaVersion=1, public-note included, opted-out excluded)."
-
-# Case B: Protected Artifact mutation must be rejected fail-closed
-printf 'tampered\n' >> "${SCRATCH_VAULT}/todo.md"
-if "${SYNC_CMD}" push \
-  --mode query \
-  --dry-run \
-  --path "${SCRATCH_VAULT}" \
-  --baseline-dir "${SCRATCH_BASE}" \
-  --ob-bin "${OB_BIN}" \
-  >/dev/null 2>&1; then
-  fail_step "Scratch gate unexpectedly allowed Protected Artifact mutation."
-fi
 
 log_step "ALL REMOTE SMOKE CHECKS PASSED."

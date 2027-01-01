@@ -770,6 +770,247 @@ class TestExportPublicCli(unittest.TestCase):
         manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["noteCount"], 7)
 
+    def test_sources_frontmatter_blocks_private_and_traversal_refs(self) -> None:
+        probe = self.vault / "wiki" / "sources-probe.md"
+        blocked_sources = (
+            'sources:\n  - "[[private/secret]]"\n',
+            'sources:\n  - "[[../outside]]"\n',
+            'sources:\n  nested:\n    - "private/diary.md"\n',
+            'sources:\n  - "../secret.md"\n',
+        )
+        for idx, yaml_block in enumerate(blocked_sources):
+            _write_file(
+                probe,
+                f"---\ntags:\n  - engineering\n{yaml_block}---\n\n# Sources Probe {idx}\n",
+            )
+            res = self._run_export(
+                "--path",
+                str(self.vault),
+                "--out",
+                str(self.root / f"out-src-bad-{idx}"),
+            )
+            self.assertNotEqual(res.returncode, 0, msg=f"Expected block for: {yaml_block!r}")
+
+        # External HTTP URL containing /private/ in frontmatter sources is allowed
+        _write_file(
+            probe,
+            '---\ntags:\n  - engineering\nsources:\n  - "https://example.com/private/docs"\n---\n\n# External Ref\n',
+        )
+        res_ok = self._run_export(
+            "--path",
+            str(self.vault),
+            "--out",
+            str(self.root / "out-src-ok"),
+        )
+        self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr + res_ok.stdout)
+        probe.unlink()
+
+    def test_published_lookup_order_independent_for_slugs_and_nested_stems(self) -> None:
+        _write_file(
+            self.vault / "wiki" / "a-explicit.md",
+            "---\nslug: beta\ntags:\n  - engineering\n---\n\n# Explicit Beta\n\nBody.\n",
+        )
+        _write_file(
+            self.vault / "wiki" / "z" / "beta.md",
+            "---\nslug: z-beta\ntags:\n  - engineering\n---\n\n# Nested Beta\n\nBody.\n",
+        )
+        _write_file(
+            self.vault / "wiki" / "a" / "foo.md",
+            "---\nslug: a-foo\ntags:\n  - engineering\n---\n\n# Nested Foo\n\nBody.\n",
+        )
+        _write_file(
+            self.vault / "wiki" / "foo.md",
+            "---\nslug: root-foo\ntags:\n  - engineering\n---\n\n# Root Foo\n\nBody.\n",
+        )
+        _write_file(
+            self.vault / "wiki" / "a" / "dup.md",
+            "---\nslug: a-dup\ntags:\n  - engineering\n---\n\n# Dup A\n\nBody.\n",
+        )
+        _write_file(
+            self.vault / "wiki" / "b" / "dup.md",
+            "---\nslug: b-dup\ntags:\n  - engineering\n---\n\n# Dup B\n\nBody.\n",
+        )
+        _write_file(
+            self.vault / "wiki" / "lookup-probe.md",
+            (
+                "---\ntags:\n  - engineering\n---\n\n# Lookup Probe\n\n"
+                "Explicit: [[beta]]. Root: [[foo]]. Ambiguous: [[dup]].\n"
+            ),
+        )
+        out = self.root / "out-lookup"
+        res = self._run_export("--path", str(self.vault), "--out", str(out), "--format", "json")
+        self.assertEqual(res.returncode, 0, msg=res.stderr + res.stdout)
+        probe = json.loads((out / "notes" / "lookup-probe.json").read_text(encoding="utf-8"))
+        md = probe["markdown"]
+        self.assertIn("[Explicit Beta](/field-notes/beta)", md)
+        self.assertIn("[Root Foo](/field-notes/root-foo)", md)
+        self.assertNotIn("/field-notes/a-dup", md)
+        self.assertNotIn("/field-notes/b-dup", md)
+        self.assertIn("Ambiguous: dup.", md)
+
+    def test_commonmark_fences_unclosed_mermaid_and_humanize_extensions(self) -> None:
+        _write_file(
+            self.vault / "wiki" / "fence-probe.md",
+            (
+                "---\ntags:\n  - engineering\n---\n\n"
+                "    ```\n"
+                "# Real Heading After Indented Code\n\n"
+                "Link [[alpha-note]] and [[sources/report-v2.pdf]] and [[inbox/scratch-notes.txt]].\n\n"
+                "```mermaid\n"
+                "graph LR\n  A --> B"
+            ),
+        )
+        out = self.root / "out-fence"
+        res = self._run_export("--path", str(self.vault), "--out", str(out), "--format", "json")
+        self.assertEqual(res.returncode, 0, msg=res.stderr + res.stdout)
+        note = json.loads((out / "notes" / "fence-probe.json").read_text(encoding="utf-8"))
+        self.assertEqual(note["title"], "Real Heading After Indented Code")
+        self.assertIn("[Alpha Note](/field-notes/alpha-note)", note["markdown"])
+        self.assertIn("report v2", note["markdown"])
+        self.assertNotIn(".pdf", note["markdown"])
+        self.assertIn("scratch notes", note["markdown"])
+        self.assertNotIn(".txt", note["markdown"])
+        expected_code = "graph LR\n  A --> B"
+        self.assertEqual(
+            note["mermaidBlocks"],
+            [
+                {
+                    "index": 0,
+                    "hash": hashlib.sha256(expected_code.encode("utf-8")).hexdigest()[:12],
+                    "code": expected_code,
+                }
+            ],
+        )
+
+    def test_canvas_edge_labels_group_bg_restriction_and_ambiguity(self) -> None:
+        canvas = {
+            "nodes": [
+                {"id": "n1", "type": "text", "text": "A", "x": 0, "y": 0, "width": 100, "height": 50},
+                {"id": "n2", "type": "text", "text": "B", "x": 150, "y": 0, "width": 100, "height": 50},
+            ],
+            "edges": [
+                {
+                    "id": "e1",
+                    "fromNode": "n1",
+                    "toNode": "n2",
+                    "label": "See [[alpha-note]] and [[opted-out-writing|Hidden]]",
+                }
+            ],
+        }
+        _write_file(self.vault / "wiki" / "edge-board.canvas", json.dumps(canvas))
+        _write_file(
+            self.vault / "wiki" / "edge-note.md",
+            "---\ntags:\n  - architecture\nspotlightAsset: wiki/edge-board.canvas\n---\n\n# Edge Note\n",
+        )
+        out_ok = self.root / "out-canvas-edge"
+        res_ok = self._run_export("--path", str(self.vault), "--out", str(out_ok), "--format", "json")
+        self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr + res_ok.stdout)
+        note = json.loads((out_ok / "notes" / "edge-note.json").read_text(encoding="utf-8"))
+        exported = json.loads((out_ok / note["spotlightAsset"]["path"]).read_text(encoding="utf-8"))
+        self.assertEqual(
+            exported["edges"][0]["label"],
+            "See [Alpha Note](/field-notes/alpha-note) and Hidden",
+        )
+
+        # Group background restricted to svg/image (reject .html and .canvas)
+        _write_file(self.vault / "wiki" / "bg.html", "<html></html>\n")
+        for bad_bg in ("wiki/bg.html", "wiki/edge-board.canvas"):
+            bad_canvas = {
+                "nodes": [
+                    {
+                        "id": "g1",
+                        "type": "group",
+                        "background": bad_bg,
+                        "x": 0,
+                        "y": 0,
+                        "width": 200,
+                        "height": 200,
+                    }
+                ],
+                "edges": [],
+            }
+            _write_file(self.vault / "wiki" / "bad-bg.canvas", json.dumps(bad_canvas))
+            _write_file(
+                self.vault / "wiki" / "edge-note.md",
+                "---\ntags:\n  - architecture\nspotlightAsset: wiki/bad-bg.canvas\n---\n\n# Bad BG\n",
+            )
+            res_bg = self._run_export("--path", str(self.vault), "--out", str(self.root / "out-bad-bg"))
+            self.assertNotEqual(res_bg.returncode, 0, msg=f"Expected rejection for background {bad_bg}")
+
+        # Ambiguous bare asset shorthand in canvas fails closed
+        _write_file(self.vault / "wiki" / "dup.html", "<html>root</html>\n")
+        _write_file(self.vault / "wiki" / "assets" / "dup.html", "<html>assets</html>\n")
+        ambig_canvas = {
+            "nodes": [
+                {"id": "a1", "type": "file", "file": "dup.html", "x": 0, "y": 0, "width": 100, "height": 50}
+            ],
+            "edges": [],
+        }
+        _write_file(self.vault / "wiki" / "ambig.canvas", json.dumps(ambig_canvas))
+        _write_file(
+            self.vault / "wiki" / "edge-note.md",
+            "---\ntags:\n  - architecture\nspotlightAsset: wiki/ambig.canvas\n---\n\n# Ambig\n",
+        )
+        res_ambig = self._run_export("--path", str(self.vault), "--out", str(self.root / "out-ambig"))
+        self.assertNotEqual(res_ambig.returncode, 0)
+
+    def test_leak_scan_http_private_url_and_json_escaped_secret(self) -> None:
+        url_note = _write_file(
+            self.vault / "wiki" / "http-private-url.md",
+            "---\ntags:\n  - engineering\n---\n\n# Docs\n\nRead https://example.com/private/docs for details.\n",
+        )
+        res_ok = self._run_export("--path", str(self.vault), "--out", str(self.root / "out-http-priv"))
+        self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr + res_ok.stdout)
+        url_note.unlink()
+
+        # Vault-like absolute path with private/ still blocked
+        abs_leak = _write_file(
+            self.vault / "wiki" / "abs-priv.md",
+            "---\ntags:\n  - engineering\n---\n\n# Leak\n\nPath /tmp/vault/private/x.md\n",
+        )
+        res_abs = self._run_export("--path", str(self.vault), "--out", str(self.root / "out-abs-priv"))
+        self.assertNotEqual(res_abs.returncode, 0)
+        abs_leak.unlink()
+
+        # JSON-escaped OBSIDIAN_AUTH_TOKEN containing quotes and backslash still blocked
+        special_token = 'tok"with\\slash-42'
+        self.env["OBSIDIAN_AUTH_TOKEN"] = special_token
+        esc_leak = _write_file(
+            self.vault / "wiki" / "esc-secret.md",
+            f"---\ntags:\n  - engineering\n---\n\n# Leak\n\nValue {special_token}\n",
+        )
+        res_esc = self._run_export("--path", str(self.vault), "--out", str(self.root / "out-esc-secret"))
+        self.assertNotEqual(res_esc.returncode, 0)
+        self.assertNotIn(special_token, res_esc.stderr + res_esc.stdout)
+        esc_leak.unlink()
+
+    def test_svg_strips_xml_base_and_quoted_css_import_semicolon(self) -> None:
+        svg_text = (
+            '<svg xmlns="http://www.w3.org/2000/svg" '
+            'xml:base="javascript:alert(1)" viewBox="0 0 10 10">'
+            "<defs><style>"
+            '@import url("data:text/css;base64,YWJj"); .safe { fill: blue; }'
+            "</style></defs>"
+            '<set attributeName="xml:base" to="javascript:alert(1)"/>'
+            '<rect class="safe" width="10" height="10"/>'
+            "</svg>\n"
+        )
+        _write_file(self.vault / "wiki" / "assets" / "xml-base.svg", svg_text)
+        _write_file(
+            self.vault / "wiki" / "xml-base-note.md",
+            "---\ntags:\n  - engineering\nspotlightAsset: wiki/assets/xml-base.svg\n---\n\n# XML Base\n",
+        )
+        out = self.root / "out-xml-base"
+        res = self._run_export("--path", str(self.vault), "--out", str(out), "--format", "json")
+        self.assertEqual(res.returncode, 0, msg=res.stderr + res.stdout)
+        note = json.loads((out / "notes" / "xml-base-note.json").read_text(encoding="utf-8"))
+        sanitized = (out / note["spotlightAsset"]["path"]).read_text(encoding="utf-8")
+        self.assertNotIn("javascript:", sanitized.lower())
+        self.assertNotIn("xml:base", sanitized.lower())
+        self.assertNotIn("@import", sanitized.lower())
+        self.assertNotIn("base64,ywjj", sanitized.lower())
+        self.assertIn(".safe { fill: blue; }", sanitized)
+
 
 if __name__ == "__main__":
     unittest.main()
