@@ -10,3 +10,5 @@ status: accepted
 
 - Vault recovery and auditability rely on Obsidian Sync version history, Wickie's append-only `log.md`, and out-of-vault shadow-git checkpoints rather than Git commits inside the vault.
 - `wickie-agent` remains clean of personal notes and private paths, making it safe to publish as a standalone portfolio repository.
+
+Runtime host note (ADR-0005): The cloud sync client migrated from the decommissioned GCE VM to ephemeral Remote Antigravity containers via `wickie-sync` (`/tmp/fresnel-wiki`).

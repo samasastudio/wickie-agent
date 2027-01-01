@@ -5,15 +5,15 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable
 
 from wickie_agent.vault_contract import DEFAULT_BASELINE_GIT_DIR
 
 BASELINE_META_FILENAME = "wickie-baseline-meta.json"
-_SCRUBBED_GIT_ENV_VARS = frozenset(
+SCRUBBED_GIT_ENV_VARS = frozenset(
     {
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -24,6 +24,16 @@ _SCRUBBED_GIT_ENV_VARS = frozenset(
         "GIT_PREFIX",
     }
 )
+
+
+def build_clean_git_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return a copy of env with inherited Git path overrides removed."""
+    source = os.environ if env is None else env
+    return {
+        key: value
+        for key, value in source.items()
+        if key not in SCRUBBED_GIT_ENV_VARS
+    }
 
 
 @dataclass(frozen=True)
@@ -127,11 +137,7 @@ class BaselineSnapshot:
         ]
 
     def _clean_git_env(self) -> dict[str, str]:
-        return {
-            key: value
-            for key, value in os.environ.items()
-            if key not in _SCRUBBED_GIT_ENV_VARS
-        }
+        return build_clean_git_env()
 
     def _run_git(
         self,

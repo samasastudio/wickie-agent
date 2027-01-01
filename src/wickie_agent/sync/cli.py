@@ -14,6 +14,20 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from wickie_agent.lint.checker import lint_vault
+from wickie_agent.publish import (
+    DeliveryError,
+    ExportError,
+    deliver_bundle_to_git,
+    export_public_bundle,
+    write_bundle_to_dir,
+)
+from wickie_agent.sync.curate import (
+    curate_wiki_page,
+    parse_bool_or_clear,
+    parse_positive_int_or_clear,
+    parse_slug_or_clear,
+    parse_text_or_clear,
+)
 from wickie_agent.sync.gate import (
     SYNC_MODES,
     SyncMode,
@@ -32,17 +46,22 @@ from wickie_agent.vault_contract import (
     CHANGELOG_FILE,
     DEFAULT_BASELINE_GIT_DIR,
     DEFAULT_INBOX_MAX_AGE_HOURS,
+    DEFAULT_PUBLISH_BRANCH,
     DEFAULT_REMOTE_VAULT_PATH,
     DEFAULT_SETTLE_SECONDS,
     INBOX_DIR,
     LIVE_VAULT_NAME,
     MEMORY_FILE,
     OB_VAULT_NAME_ENV_VAR,
+    PUBLISH_REPO_ENV_VAR,
     REMOTE_DEVICE_NAME,
     SETTLE_SECONDS_ENV_VAR,
+    SOURCE_AUTOMATIONS,
     SOURCES_DIR,
     VAULT_PATH_ENV_VAR,
     WIKISPACE_DIR,
+    is_curatable_wiki_page,
+    is_wiki_page_published,
     split_frontmatter,
     validate_non_destructive_enrichment,
 )
@@ -64,6 +83,11 @@ def _default_baseline_dir() -> Path:
 
 def _default_vault_name() -> str:
     return os.environ.get(OB_VAULT_NAME_ENV_VAR) or LIVE_VAULT_NAME
+
+
+def _default_publish_repo() -> str | None:
+    raw = os.environ.get(PUBLISH_REPO_ENV_VAR, "").strip()
+    return raw or None
 
 
 def _default_settle_seconds() -> int:
@@ -434,8 +458,153 @@ def _cmd_rm_wiki(args: argparse.Namespace) -> int:
     if not target.is_file():
         print(f"Wiki file not found: {rel}", file=sys.stderr)
         return 1
+    if is_curatable_wiki_page(rel):
+        fm, _, err = split_frontmatter(target.read_text(encoding="utf-8"))
+        if err is not None:
+            print(
+                f"Refusing to delete Wiki Page '{rel}' with malformed frontmatter ({err}). "
+                "Fix frontmatter and opt out with 'publish: false' via Obsidian or "
+                "'wickie-sync curate' first.",
+                file=sys.stderr,
+            )
+            return 1
+        if is_wiki_page_published(rel, fm):
+            print(
+                f"Refusing to delete published Wiki Page '{rel}'. "
+                "Opt out with 'publish: false' via Obsidian or 'wickie-sync curate' first.",
+                file=sys.stderr,
+            )
+            return 1
     target.unlink()
     print(f"Removed {rel}")
+    return 0
+
+
+def _cmd_curate(args: argparse.Namespace) -> int:
+    updates: dict[str, Any] = {}
+    if args.publish is not None:
+        updates["publish"] = parse_bool_or_clear(args.publish, "--publish")
+    if args.spotlight is not None:
+        updates["spotlight"] = parse_bool_or_clear(args.spotlight, "--spotlight")
+    if args.spotlight_order is not None:
+        updates["spotlightOrder"] = parse_positive_int_or_clear(
+            args.spotlight_order,
+            "--spotlight-order",
+        )
+    if args.slug is not None:
+        updates["slug"] = parse_slug_or_clear(args.slug)
+    if args.summary is not None:
+        updates["summary"] = parse_text_or_clear(args.summary)
+    if args.spotlight_asset is not None:
+        updates["spotlightAsset"] = parse_text_or_clear(args.spotlight_asset)
+
+    payload = curate_wiki_page(
+        args.path,
+        args.rel_path,
+        updates,
+        baseline_dir=args.baseline_dir,
+        dry_run=args.dry_run,
+    )
+    prefix = "OK (dry-run, curate)" if args.dry_run else "OK (curate)"
+    action_label = "would update" if args.dry_run else "updated"
+    if not payload["changed"]:
+        summary_line = f"{prefix}: no curation changes needed for {payload['path']}."
+    else:
+        summary_line = (
+            f"{prefix}: {action_label} {payload['path']} "
+            f"(set={payload['updated_keys']}, cleared={payload['cleared_keys']})."
+        )
+    _emit(payload, output_format=args.format, text_lines=[summary_line])
+    return 0
+
+
+def _cmd_export_public(args: argparse.Namespace) -> int:
+    target_repo = args.target_repo.strip() if isinstance(args.target_repo, str) else None
+    target_repo = target_repo or None
+    if args.out is None and target_repo is None:
+        raise ValueError(
+            f"Provide --out <dir> or --target-repo <repo> (or set {PUBLISH_REPO_ENV_VAR}) "
+            "for export-public."
+        )
+    if args.push and target_repo is None:
+        raise ValueError(
+            f"--push requires --target-repo <repo> (or set {PUBLISH_REPO_ENV_VAR})."
+        )
+
+    bundle = export_public_bundle(
+        args.path,
+        source_automation=args.source_automation,
+    )
+    out_dir = args.out.expanduser().resolve(strict=False) if args.out is not None else None
+    if out_dir is not None and not args.dry_run:
+        write_bundle_to_dir(bundle, out_dir)
+
+    delivery = None
+    if target_repo is not None:
+        delivery = deliver_bundle_to_git(
+            bundle,
+            target_repo=target_repo,
+            branch=args.branch,
+            if_changed=args.if_changed,
+            push=args.push,
+            dry_run=args.dry_run,
+            source_automation=args.source_automation,
+        )
+
+    payload: dict[str, Any] = {
+        "status": "ok",
+        "changed": delivery.changed if delivery is not None else (not args.dry_run),
+        "pushed": delivery.pushed if delivery is not None else False,
+        "dry_run": delivery.dry_run if delivery is not None else args.dry_run,
+        "branch": delivery.branch if delivery is not None else None,
+        "commit_sha": delivery.commit_sha if delivery is not None else None,
+        "content_hash": bundle.content_hash,
+        "note_count": bundle.note_count,
+        "spotlight_count": bundle.spotlight_count,
+        "asset_count": bundle.asset_count,
+        "added_paths": list(delivery.added_paths) if delivery is not None else [],
+        "updated_paths": list(delivery.updated_paths) if delivery is not None else [],
+        "removed_paths": list(delivery.removed_paths) if delivery is not None else [],
+    }
+    if out_dir is not None:
+        payload["out_dir"] = str(out_dir)
+
+    text_lines: list[str] = []
+    short_hash = bundle.content_hash[:12]
+    if out_dir is not None:
+        if args.dry_run:
+            text_lines.append(
+                f"OK (dry-run, export-public): validated {bundle.note_count} note(s), "
+                f"{bundle.spotlight_count} spotlight(s), and {bundle.asset_count} asset(s) "
+                f"(hash={short_hash}); writing --out {out_dir} skipped."
+            )
+        else:
+            text_lines.append(
+                f"OK (export-public): wrote {bundle.note_count} note(s), "
+                f"{bundle.spotlight_count} spotlight(s), and {bundle.asset_count} asset(s) "
+                f"to {out_dir} (hash={short_hash})."
+            )
+    if delivery is not None:
+        if not delivery.changed:
+            text_lines.append(
+                f"OK (export-public): unchanged on {delivery.branch} (hash={short_hash})."
+            )
+        elif delivery.dry_run:
+            text_lines.append(
+                f"OK (dry-run, export-public): would update {delivery.branch} "
+                f"(+{len(delivery.added_paths)} ~{len(delivery.updated_paths)} "
+                f"-{len(delivery.removed_paths)}, hash={short_hash})."
+            )
+        else:
+            short_sha = (delivery.commit_sha or "")[:12]
+            text_lines.append(
+                f"OK (export-public): committed {bundle.note_count} note(s), "
+                f"{bundle.spotlight_count} spotlight(s), and {bundle.asset_count} asset(s) "
+                f"to {delivery.branch} (commit={short_sha}, pushed={delivery.pushed}, "
+                f"hash={short_hash})."
+            )
+
+    _emit(payload, output_format=args.format, text_lines=text_lines)
     return 0
 
 
@@ -490,9 +659,71 @@ def build_parser() -> argparse.ArgumentParser:
     p_grad.add_argument("--baseline-dir", type=Path, default=_default_baseline_dir())
     p_grad.add_argument("--settle-seconds", type=int, default=_default_settle_seconds())
 
+    p_curate = sub.add_parser(
+        "curate",
+        help="Update only allowlisted curation frontmatter keys on a Wiki Page.",
+    )
+    p_curate.add_argument("rel_path", help="Vault-relative path to a curatable Wiki Page.")
+    p_curate.add_argument("--publish", help="true, false, or clear")
+    p_curate.add_argument("--spotlight", help="true, false, or clear")
+    p_curate.add_argument("--spotlight-order", help="Positive integer (>= 1) or clear")
+    p_curate.add_argument("--slug", help="Kebab-case URL override or clear")
+    p_curate.add_argument("--summary", help="Editorial summary deck or clear")
+    p_curate.add_argument(
+        "--spotlight-asset",
+        help="Vault-relative asset path within Publish Boundary or clear",
+    )
+    p_curate.add_argument("--path", type=Path, default=_default_vault_path())
+    p_curate.add_argument("--baseline-dir", type=Path, default=_default_baseline_dir())
+    p_curate.add_argument("--dry-run", action="store_true")
+    p_curate.add_argument("--format", choices=("text", "json"), default="text")
+
     p_rm = sub.add_parser("rm-wiki", help="Remove an obsolete file inside wiki/.")
     p_rm.add_argument("rel_path", help="Vault-relative path inside wiki/.")
     p_rm.add_argument("--path", type=Path, default=_default_vault_path())
+
+    p_export = sub.add_parser(
+        "export-public",
+        help="Export eligible Field Notes into Public Field Notes Bundle v1.",
+    )
+    p_export.add_argument("--path", type=Path, default=_default_vault_path())
+    p_export.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Write the exported bundle to a local directory (skipped with --dry-run).",
+    )
+    p_export.add_argument(
+        "--target-repo",
+        default=_default_publish_repo(),
+        help=f"Target Git repository path or URL (defaults to {PUBLISH_REPO_ENV_VAR}).",
+    )
+    p_export.add_argument(
+        "--branch",
+        default=DEFAULT_PUBLISH_BRANCH,
+        help=f"Target orphan content branch (default: {DEFAULT_PUBLISH_BRANCH}).",
+    )
+    p_export.add_argument(
+        "--if-changed",
+        action="store_true",
+        help="Exit 0 with no commit or push when remote manifest contentHash matches.",
+    )
+    p_export.add_argument(
+        "--push",
+        action="store_true",
+        help="Push the committed content branch to --target-repo.",
+    )
+    p_export.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Sanitize, leak-scan, and report diff without writing --out, committing, or pushing.",
+    )
+    p_export.add_argument(
+        "--source-automation",
+        choices=SOURCE_AUTOMATIONS,
+        default="manual",
+    )
+    p_export.add_argument("--format", choices=("text", "json"), default="text")
 
     return parser
 
@@ -506,10 +737,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         "diff": _cmd_diff,
         "push": _cmd_push,
         "graduate": _cmd_graduate,
+        "curate": _cmd_curate,
         "rm-wiki": _cmd_rm_wiki,
+        "export-public": _cmd_export_public,
     }
     try:
         return handlers[args.command](args)
-    except (ObClientError, SnapshotError, ValueError, FileNotFoundError) as exc:
+    except (
+        ObClientError,
+        SnapshotError,
+        ExportError,
+        DeliveryError,
+        ValueError,
+        FileNotFoundError,
+    ) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

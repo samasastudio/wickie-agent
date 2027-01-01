@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -270,14 +272,19 @@ class TestAgyHook(unittest.TestCase):
 
         from wickie_agent.guardrail import agy_hook
 
+        stdout_buf = io.StringIO()
         with (
             mock.patch.dict(os.environ, {"FRESNEL_VAULT_PATH": str(self.vault)}, clear=False),
             mock.patch.object(agy_hook, "evaluate_tool_call", side_effect=RuntimeError("boom")),
+            contextlib.redirect_stdout(stdout_buf),
         ):
             rc = agy_hook.main(
                 stdin_text=self._payload("read_file", {"Path": str(self.vault / "todo.md")})
             )
         self.assertEqual(rc, 0)
+        captured = json.loads(stdout_buf.getvalue())
+        self.assertEqual(captured["decision"], "deny")
+        self.assertIn("boom", captured.get("reason", ""))
 
     def test_hooks_json_schema_and_matcher(self) -> None:
         hooks_path = REPO_ROOT / ".agents" / "hooks.json"

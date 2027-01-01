@@ -38,8 +38,12 @@ Checks:
   2. Presence (not values) of OBSIDIAN_AUTH_TOKEN and OBSIDIAN_VAULT_PASSWORD.
   3. wickie-sync pull, Private Zone (private/) absence, and zero .git inside vault.
   4. Historical mtime snapshot reporting and valid JSON from wickie-sync check.
-  5. Passing dry-run query gate and fail-closed Protected Artifact rejection using
-     an isolated temporary scratch vault.
+  5. Isolated temporary scratch vault checks:
+     - Case A: passing dry-run query gate.
+     - Case B: fail-closed Protected Artifact rejection.
+     - Case C: fail-closed Publish Boundary freeze in autonomous compile mode.
+     - Case D: clean wickie-sync export-public bundle (schemaVersion 1, published
+       included, opted-out excluded).
 EOF
 }
 
@@ -96,7 +100,7 @@ if [[ "${DRY_RUN}" == "true" ]]; then
   log_step "[dry-run] run ${SYNC_CMD} pull --path ${VAULT_PATH} --baseline-dir ${BASELINE_DIR} --ob-bin ${OB_BIN}"
   log_step "[dry-run] assert ${VAULT_PATH}/private and ${VAULT_PATH}/.git do not exist"
   log_step "[dry-run] inspect inbox/ mtimes and run ${SYNC_CMD} check enrich|compile|lint --format json"
-  log_step "[dry-run] run isolated scratch-vault gate tests (passing query dry-run + blocked Protected Artifact)"
+  log_step "[dry-run] run isolated scratch-vault checks (query dry-run, blocked Protected Artifact, Publish Boundary freeze, clean export-public)"
   log_step "OK: dry-run complete."
   exit 0
 fi
@@ -159,11 +163,12 @@ for wf in enrich compile lint; do
 done
 log_step "OK: wickie-sync check enrich/compile/lint returned valid JSON."
 
-log_step "5/5 Running isolated scratch-vault pre-push gate checks (zero live mutations)"
+log_step "5/5 Running isolated scratch-vault pre-push gate and Publish Boundary checks (zero live mutations)"
 SCRATCH_ROOT="$(mktemp -d)"
 trap 'rm -rf "${SCRATCH_ROOT}"' EXIT
 SCRATCH_VAULT="${SCRATCH_ROOT}/vault"
 SCRATCH_BASE="${SCRATCH_ROOT}/baseline.git"
+SCRATCH_OUT="${SCRATCH_ROOT}/public-out"
 mkdir -p "${SCRATCH_VAULT}/inbox" "${SCRATCH_VAULT}/sources" "${SCRATCH_VAULT}/wiki"
 cat <<'EOF' > "${SCRATCH_VAULT}/tags.md"
 # Tag Registry
@@ -174,6 +179,27 @@ printf '# Changelog\n' > "${SCRATCH_VAULT}/log.md"
 printf -- '- [ ] Keep intact\n' > "${SCRATCH_VAULT}/todo.md"
 printf '# Index\n\n- [[index]]\n' > "${SCRATCH_VAULT}/wiki/index.md"
 printf '# Memory\n\nSeed.\n' > "${SCRATCH_VAULT}/wiki/_wickie-memory.md"
+cat <<'EOF' > "${SCRATCH_VAULT}/wiki/opted-out.md"
+---
+tags:
+  - ops
+publish: false
+---
+
+# Opted Out
+
+Draft kept outside the public feed.
+EOF
+cat <<'EOF' > "${SCRATCH_VAULT}/wiki/public-note.md"
+---
+tags:
+  - ops
+---
+
+# Public Note
+
+Smoke-tested public Field Note.
+EOF
 
 "${PYTHON_BIN}" - "${SCRATCH_VAULT}" "${SCRATCH_BASE}" <<'PY'
 import sys
@@ -196,8 +222,10 @@ printf 'Smoke spark.\n' > "${SCRATCH_VAULT}/inbox/smoke-spark.md"
   --baseline-dir "${SCRATCH_BASE}" \
   --ob-bin "${OB_BIN}" \
   >/dev/null || fail_step "Scratch valid query dry-run gate unexpectedly failed."
+rm -f "${SCRATCH_VAULT}/inbox/smoke-spark.md"
 
 # Case B: Protected Artifact mutation must be rejected fail-closed
+cp "${SCRATCH_VAULT}/todo.md" "${SCRATCH_ROOT}/todo.md.orig"
 printf 'tampered\n' >> "${SCRATCH_VAULT}/todo.md"
 if "${SYNC_CMD}" push \
   --mode query \
@@ -208,5 +236,55 @@ if "${SYNC_CMD}" push \
   >/dev/null 2>&1; then
   fail_step "Scratch gate unexpectedly allowed Protected Artifact mutation."
 fi
+cp "${SCRATCH_ROOT}/todo.md.orig" "${SCRATCH_VAULT}/todo.md"
+log_step "OK: Protected Artifact mutation blocked fail-closed."
+
+# Case C: Publish Boundary freeze blocks autonomous compile from flipping publish: false to true
+cp "${SCRATCH_VAULT}/wiki/opted-out.md" "${SCRATCH_ROOT}/opted-out.md.orig"
+cat <<'EOF' > "${SCRATCH_VAULT}/wiki/opted-out.md"
+---
+tags:
+  - ops
+publish: true
+---
+
+# Opted Out
+
+Draft kept outside the public feed.
+EOF
+if case_c_err="$("${SYNC_CMD}" push \
+  --mode compile \
+  --dry-run \
+  --path "${SCRATCH_VAULT}" \
+  --baseline-dir "${SCRATCH_BASE}" \
+  --ob-bin "${OB_BIN}" 2>&1)"; then
+  fail_step "Scratch gate unexpectedly allowed Publish Boundary freeze bypass in compile mode."
+fi
+if [[ "${case_c_err}" != *"publish_state_frozen"* ]]; then
+  fail_step "Scratch compile publish flip failed without publish_state_frozen: ${case_c_err}"
+fi
+cp "${SCRATCH_ROOT}/opted-out.md.orig" "${SCRATCH_VAULT}/wiki/opted-out.md"
+log_step "OK: Publish Boundary freeze blocked publish flip in compile mode."
+
+# Case D: clean export-public emits schemaVersion 1 including public-note and excluding opted-out
+export_out="$("${SYNC_CMD}" export-public \
+  --path "${SCRATCH_VAULT}" \
+  --out "${SCRATCH_OUT}" \
+  --format json)" || fail_step "Scratch wickie-sync export-public failed."
+"${PYTHON_BIN}" - "${SCRATCH_OUT}/manifest.json" "${export_out}" <<'PY' \
+  || fail_step "Scratch export-public manifest failed verification."
+import json
+import sys
+from pathlib import Path
+
+manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+payload = json.loads(sys.argv[2])
+assert payload.get("status") == "ok"
+assert manifest.get("schemaVersion") == 1
+slugs = {note["slug"] for note in manifest.get("notes", [])}
+assert "public-note" in slugs, f"Expected public-note in {slugs}"
+assert "opted-out" not in slugs, f"Unexpected opted-out in {slugs}"
+PY
+log_step "OK: export-public produced clean manifest (schemaVersion=1, public-note included, opted-out excluded)."
 
 log_step "ALL REMOTE SMOKE CHECKS PASSED."

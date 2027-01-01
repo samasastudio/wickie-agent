@@ -18,10 +18,15 @@ Run this skill nightly (or on demand) inside a Remote Antigravity session to syn
    ```bash
    wickie-sync check compile --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}" --format json
    ```
-   If `should_run` is `false`, stop cleanly and report that no Sources changed since the last Compilation.
+   If `should_run` is `false`, still check whether `FRESNEL_PUBLISH_REPO` is set: if so, run:
+   ```bash
+   wickie-sync export-public --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}" --if-changed --push --source-automation compilation --format json
+   ```
+   (a `<1s` no-op when unchanged, so manual Obsidian Property toggles publish automatically). Then stop cleanly and report that no Sources changed since the last Compilation.
 3. Load context selectively to avoid context flooding: read `wiki/_wickie-memory.md`, `tags.md`, the recent tail of `log.md`, `wiki/index.md`, and the files listed in `updated_sources`, then load only existing Wiki Pages in `wiki/` that share tags, links, or themes with those Sources.
 4. Treat `inbox/`, `sources/`, `tags.md`, and all Protected Artifacts outside `wiki/` as read-only during Compilation.
-5. Read [references/editorial-craft.md](references/editorial-craft.md) before drafting or refactoring Wiki Pages for worked Before/After examples, visual panel templates, and the five-point self-edit checklist.
+5. Respect the **Publish Boundary** freeze (`ADR-0006`): do not flip `publish`, add/change/remove `spotlight`, `spotlightOrder`, `slug`, or `spotlightAsset`, or delete/rename baseline-published Wiki Pages (`wickie-sync rm-wiki` refuses published pages). Prose, diagrams, tags, `summary`, `related`, `sources`, and `[[wikilinks]]` remain freely editable.
+6. Read [references/editorial-craft.md](references/editorial-craft.md) before drafting or refactoring Wiki Pages for worked Before/After examples, visual panel templates, and the five-point self-edit checklist.
 
 ## Editorial Craft: Brief Stories Over Engineering Logs
 
@@ -44,7 +49,7 @@ Run this skill nightly (or on demand) inside a Remote Antigravity session to syn
 1. **Synthesize and evolve Wiki Pages inside `wiki/`**:
    - Create, update, or refactor Wiki Pages using emergent `[[wikilinks]]` and approved tags from `tags.md`.
    - Always double-quote `[[wikilinks]]` inside YAML Properties (for example, `sources: ["[[Source Note]]"]` or `related: "[[Target Wiki Page]]"`).
-   - When removing an obsolete file inside `wiki/`, use:
+   - When removing an obsolete unpublished file inside `wiki/`, use:
      ```bash
      wickie-sync rm-wiki "wiki/<obsolete-file>" --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}"
      ```
@@ -62,3 +67,8 @@ Run this skill nightly (or on demand) inside a Remote Antigravity session to syn
    wickie-sync push --mode compile --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}"
    ```
    Fix any reported gate violation or new `wiki/` Lint regression before re-running `wickie-sync push --mode compile`.
+5. **Publish public Field Notes (when `FRESNEL_PUBLISH_REPO` is set)**:
+   ```bash
+   wickie-sync export-public --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}" --if-changed --push --source-automation compilation --format json
+   ```
+   Unchanged bundles no-op in `<1s`.

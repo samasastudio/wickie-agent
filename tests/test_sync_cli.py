@@ -406,9 +406,32 @@ sys.exit(0)
         )
         self.assertNotEqual(res_unsettled.returncode, 0)
 
-        # rm-wiki removes wiki page, blocks memory, sources, and traversal
+        # rm-wiki removes opted-out wiki page, blocks published pages, malformed YAML, memory, sources, and traversal
+        published = self.vault / "wiki" / "published.md"
+        published.write_text("# Live Essay\n", encoding="utf-8")
+        res_rm_pub = self._run_cli(
+            "rm-wiki",
+            "wiki/published.md",
+            "--path",
+            str(self.vault),
+        )
+        self.assertNotEqual(res_rm_pub.returncode, 0)
+        self.assertTrue(published.exists())
+        self.assertIn("publish: false", res_rm_pub.stderr)
+
+        malformed = self.vault / "wiki" / "malformed.md"
+        malformed.write_text("---\ntags: [broken\n---\n\n# Broken\n", encoding="utf-8")
+        res_rm_bad_yaml = self._run_cli(
+            "rm-wiki",
+            "wiki/malformed.md",
+            "--path",
+            str(self.vault),
+        )
+        self.assertNotEqual(res_rm_bad_yaml.returncode, 0)
+        self.assertTrue(malformed.exists())
+
         obsolete = self.vault / "wiki" / "obsolete.md"
-        obsolete.write_text("# Old\n", encoding="utf-8")
+        obsolete.write_text("---\npublish: false\n---\n\n# Old\n", encoding="utf-8")
         res_rm_ok = self._run_cli(
             "rm-wiki",
             "wiki/obsolete.md",

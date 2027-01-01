@@ -1,29 +1,38 @@
 # wickie-agent
 
-`wickie-agent` is the standalone Git repository for Wickie, the sole autonomous curator operating over Fresnel (the live, non-Git `fresnel-wiki` Obsidian Sync vault). It contains the GCP Terraform stack, Hermes Agent profile and skills, code-enforced guardrail plugin, deterministic Lint CLI, VM bootstrap and `systemd` units, live smoke harness, and interactive cutover wizard.
+`wickie-agent` is the standalone Git repository for **Wickie**, the sole autonomous curator operating over **Fresnel** (the live, non-Git `fresnel-wiki` Obsidian Sync vault). It contains the Remote Antigravity bundle and skills, `wickie-sync` (sync lifecycle, pre-push diff gate, owner-directed `curate`, and deterministic `export-public`), shared guardrail policy and `wickie-hook` defense-in-depth adapter, deterministic Lint CLI, and Remote Antigravity setup and smoke scripts.
+
+> The archived V1 GCP/Hermes stack is preserved on permanent Git tag `v1-gcp-hermes`.
 
 ## Architecture Summary
 
-Fresnel stays strictly outside Git and syncs across personal devices and a persistent Google Cloud Compute Engine VM via Obsidian Sync (ADR-0001). Obsidian Desktop Sync runs only on personal devices, while `obsidian-headless` runs only on the GCP VM with the Private Zone (`private/`) hard-excluded so sensitive personal files never land on cloud disk.
+Fresnel stays strictly outside Git and syncs across personal devices and ephemeral Google-managed Remote Antigravity containers via Obsidian Sync (ADR-0001, ADR-0005). Personal devices use Obsidian Desktop and Mobile Sync, while Remote Antigravity uses `wickie-sync` (wrapping `obsidian-headless` / `ob`) against `${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}` with the Private Zone (`private/`) hard-excluded so sensitive personal files never land in cloud containers.
 
-All raw captures enter through the shared Inbox (`inbox/`) airlock. On a schedule, Wickie performs non-destructive Enrichment to graduate settled items from Inbox into Sources (`sources/`) without altering original human prose, using tags from the living Tag Registry (`tags.md`). Nightly Compilation synthesizes Sources into interlinked Wiki Pages, Obsidian Bases, canvases, and HTML visualizations inside the emergent Wikispace (`wiki/`), while every action is recorded in the append-only Changelog (`log.md`).
+All raw captures enter through the shared Inbox (`inbox/`) airlock. Every 4 hours, **Enrichment** graduates settled items (`>= 300s`) into Sources (`sources/`) without altering original human prose, applying tags from the living Tag Registry (`tags.md`). Nightly **Compilation** synthesizes Sources into brief visual-first Wiki Pages, Obsidian Bases, JSON Canvas boards, SVG schematics, and HTML visualizations inside the emergent Wikispace (`wiki/`). Weekly **Lint** pairs the deterministic Lint CLI with deep semantic review. Every action records in the append-only Changelog (`log.md`), and Wickie's bounded memory lives at `wiki/_wickie-memory.md` (`<= 2200` characters).
 
-Wickie runs on Hermes Agent with a dedicated `wickie` profile, bounded 2,200-character memory, out-of-vault shadow-git `/rollback` checkpoints, and keyless Vertex AI authentication via the VM Service Account against the `global` endpoint (`gemini-4-hydrogen` for frequent Enrichment and `gemini-4-neon` for Compilation, weekly Lint, and interactive exploration). A Python `pre_tool_call` guardrail plugin (`wickie-guardrail`) enforces a default-read-only allowlist across Fresnel so human-owned Protected Artifacts cannot be overwritten. Remote interactive access uses Herdr/Ovis over Tailscale or IAP SSH with zero public inbound ports, and Hermes's Web Dashboard stays bound to `127.0.0.1:9119`.
+Publishing flows through a deterministic, fail-closed **Publish Boundary** (ADR-0006):
+
+- Non-system `wiki/**/*.md` Wiki Pages are eligible public **Field Notes** unless opted out with `publish: false` (excluding `status: companion`, `*.html.md`, `wiki/_wickie-memory.md`, `wiki/index.md`, `wiki/lint-report-*.md`, `*.base`, and all non-Wikispace areas).
+- Autonomous `compile` and `lint` runs cannot flip `publish`, edit `spotlight`/`spotlightOrder`/`slug`/`spotlightAsset`, or delete/rename published Wiki Pages (`wickie-sync rm-wiki` refuses published pages).
+- Owner-directed curation uses `wickie-sync curate` and `wickie-sync push --mode curate`, updating only permitted curation YAML Properties while preserving body prose and non-curation frontmatter byte-for-byte.
+- `wickie-sync export-public --if-changed --push` compiles a sanitized, content-hashed **Public Field Notes Bundle v1** onto the private orphan branch `content/field-notes` of `samasastudio/profile-site`, where CI pre-renders Mermaid SVGs and deploys keylessly to Firebase Hosting site `fresnel-field-notes` (`https://notes.samjohnson.sh`). All three Cloud Automations invoke this idempotent exporter even on idle `should_run: false` ticks so manual Obsidian Property toggles publish within 4 hours (`<1s` no-op when unchanged).
 
 ## Repository Layout
 
-- `docs/adr/` and `GLOSSARY.md`: Architecture Decision Records (0001 to 0004) and authoritative domain vocabulary.
-- `src/wickie_agent/guardrail/`: Code-enforced Hermes `pre_tool_call` guardrail plugin (`wickie-guardrail`).
-- `src/wickie_agent/lint/`: Deterministic Lint CLI for broken `[[wikilinks]]`, unquoted YAML wikilinks, unregistered tags, and stuck Inbox items.
-- `hermes/`: Hermes `wickie` profile configuration, model routing manifest, `SOUL.md`, bounded `MEMORY.md`, local skills, and pinned vendor `obsidian-skills` manifest.
-- `infra/terraform/`: GCP Compute Engine VM (`e2-small` Ubuntu 24.04 LTS), zero-public-inbound VPC with optional IAP SSH, keyless Service Account, and Secret Manager containers.
-- `scripts/` and `systemd/`: Idempotent VM bootstrap (`bootstrap-vm.sh`), remote trigger (`wickie-trigger.sh`), live smoke harness (`smoke-live.sh`), cutover wizard (`cutover-wizard.sh`), post-reboot connection wizard (`connect-wizard.sh`), and `systemd` service/timer units.
-- `vault-starter/`: Minimal non-Git Fresnel starter skeleton and vault contract notes.
-- `.agents/environment.json`: Remote Antigravity container setup via `scripts/install-remote-env.sh` (installs `wickie-agent`, `obsidian-headless`/`ob`, and `defuddle`; see `docs/remote-antigravity-setup.md`).
+- `docs/adr/` and `GLOSSARY.md`: Architecture Decision Records (`0001` through `0006`; `0003` superseded by `0005`) and authoritative domain vocabulary.
+- `docs/vault-contract.md`, `docs/upstream-contracts.md`, and `docs/remote-antigravity-setup.md`: Vault layout and Publish Boundary contract, verified runtime contracts, and Remote Antigravity Cloud Automation guide.
+- `src/wickie_agent/vault_contract.py`: Single source of truth for Fresnel areas, env vars, Enrichment and Publish Boundary rules, and Markdown/YAML/Tag Registry parsers.
+- `src/wickie_agent/sync/`: `wickie-sync` CLI (`pull`, `check`, `diff`, `push`, `graduate`, `curate`, `rm-wiki`, `export-public`), out-of-vault bare Git baseline snapshot, and mode-aware pre-push diff gate.
+- `src/wickie_agent/publish/`: Deterministic Public Field Notes Bundle v1 exporter, SVG/Markdown/JSON Canvas sanitizers, leak scanner, and orphan-branch Git delivery.
+- `src/wickie_agent/lint/`: Deterministic Lint CLI (`broken_wikilink`, `unquoted_yaml_wikilink`, `unregistered_tag`, `stuck_inbox_item`).
+- `src/wickie_agent/guardrail/`: Shared defense-in-depth policy rules and `wickie-hook` `PreToolUse` adapter.
+- `.agents/`: `environment.json` bootstrap hook, `hooks.json` defense-in-depth hook, and Remote Wickie skills (`fresnel-enrichment`, `fresnel-compilation`, `fresnel-lint`, `fresnel-query`, plus vendored Obsidian skills).
+- `scripts/`: `install-remote-env.sh`, `smoke-remote.sh`, and `check.sh`.
+- `vault-starter/`: Copyable starter skeleton including `wiki/public-field-notes.base` and `private-zone-exclusion.md`.
 
 ## Running Tests
 
-Run the full local verification suite (unit tests, `bash -n`, `shellcheck`, Terraform `fmt`/`validate`, and secret hygiene):
+Run the full local verification suite (Python unit tests, executable bits, `bash -n`, `shellcheck`, and public-repo secret hygiene):
 
 ```bash
 ./scripts/check.sh
@@ -35,24 +44,8 @@ Or run only the Python `unittest` suite (depends only on Python 3.12+ stdlib and
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-## Live Cutover Wizard
+Enable the local staged-file secret-hygiene pre-commit hook with `git config core.hooksPath .githooks`.
 
-To provision Google Cloud infrastructure, populate all 5 canonical GCP Secret Manager secrets with hidden entry, bootstrap the VM, complete first-time interactive `obsidian-headless` login with Private Zone exclusion, verify Tailscale and Herdr/Ovis access, and run the live smoke harness, execute:
+## Setup and Operations
 
-```bash
-./scripts/cutover-wizard.sh
-```
-
-The wizard walks through 7 stages with confirmation gates before irreversible actions:
-
-1. Verify GCP project, billing, and required APIs (`compute.googleapis.com`, `aiplatform.googleapis.com`, `secretmanager.googleapis.com`, `iap.googleapis.com`).
-2. Configure `infra/terraform/terraform.tfvars` (`project_id`, `region`, `zone`, `machine_type`).
-3. Run `terraform apply` from `infra/terraform/` (behind a confirmation gate).
-4. Populate GCP Secret Manager versions (`wickie-obsidian-email`, `wickie-obsidian-password`, `wickie-obsidian-vault-password`, `wickie-tailscale-auth-key`, and optional `wickie-exa-api-key`).
-5. Run `scripts/bootstrap-vm.sh` on the VM, complete interactive `ob login` and `ob sync-setup` for `fresnel-wiki`, and verify `private` folder exclusion.
-6. Verify Tailscale connectivity, Herdr/Ovis pairing (`herdr integration install hermes`), and the localhost Web Dashboard (`127.0.0.1:9119`).
-7. Launch `scripts/smoke-live.sh` on the VM (behind a confirmation gate).
-
-## Connecting and Daily Operations
-
-Once the VM is live, run `./scripts/connect-wizard.sh` for an interactive post-reboot menu (Web Dashboard tunnel, Herdr/Wickie TUI, Ovis phone/browser access, on-demand triggers, or health checks), or see [docs/connect-and-operate.md](docs/connect-and-operate.md) for the full command reference.
+See [docs/remote-antigravity-setup.md](docs/remote-antigravity-setup.md) to attach `wickie-agent` (`master`) and `samasastudio/profile-site` to a Remote Antigravity Project, configure `OBSIDIAN_*` and optional `FRESNEL_PUBLISH_REPO` variables, run `./scripts/smoke-remote.sh`, and enable the three staggered Cloud Automations.

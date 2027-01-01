@@ -37,3 +37,29 @@ Use this skill during interactive sessions on Antigravity Web (desktop or mobile
      wickie-sync push --mode query --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}"
      ```
    - Otherwise skip pushing and leave Fresnel read-only.
+
+## Owner-Directed Curation and On-Demand Publishing
+
+Only when the owner explicitly asks to curate Field Note or Spotlight Properties (for example, opting a Wiki Page out of publishing, promoting a Spotlight, or overriding a slug or summary) or publish immediately:
+
+1. Apply permitted curation YAML Properties strictly via `wickie-sync curate` (preserves body prose and non-curation frontmatter byte-for-byte):
+   ```bash
+   wickie-sync curate "wiki/<page>.md" --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}" \
+     --publish true|false \
+     --spotlight true|false \
+     --spotlight-order <int|clear> \
+     --slug <slug|clear> \
+     --summary "<text|clear>" \
+     --spotlight-asset "<vault-rel-path|clear>"
+   ```
+   Pass only the flags being changed (use `--dry-run` first when previewing).
+2. Optionally append a dated `[Curation]` line to `log.md` and refresh `wiki/_wickie-memory.md` (`<= 2200` characters).
+3. Validate and push strictly in `curate` mode:
+   ```bash
+   wickie-sync push --mode curate --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}"
+   ```
+4. If `FRESNEL_PUBLISH_REPO` is set, trigger on-demand delivery to `content/field-notes`:
+   ```bash
+   wickie-sync export-public --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}" --if-changed --push --source-automation manual --format json
+   ```
+   Report the resulting `content_hash`, `changed`, `pushed`, and any removed paths.

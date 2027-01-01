@@ -19,6 +19,7 @@ Run this skill weekly (or on demand) inside a Remote Antigravity session to pair
    wickie-sync check lint --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}" --format json
    ```
    Or invoke `wickie-lint "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}" --inbox-max-age-hours 24 --format json` directly.
+   If `should_run` is ever `false` on an early exit, still run step 5 below when `FRESNEL_PUBLISH_REPO` is set before stopping cleanly.
    Interpret finding codes across `broken_wikilink`, `unquoted_yaml_wikilink`, `unregistered_tag`, and `stuck_inbox_item` (exit `2` means the vault directory is missing; stop and report).
 3. Read `wiki/_wickie-memory.md`, `tags.md`, `wiki/index.md`, and the tail of `log.md`.
 
@@ -27,7 +28,8 @@ Run this skill weekly (or on demand) inside a Remote Antigravity session to pair
 - Fix `broken_wikilink` and `unquoted_yaml_wikilink` inside `wiki/` directly.
 - For `unregistered_tag` inside `wiki/`, align the tag to an existing tag in `tags.md` or conservatively append a durable tag and description to `tags.md`. Never remove existing registered tags.
 - For `stuck_inbox_item` or mechanical findings inside `sources/` or Protected Artifacts, report them clearly in the Lint report without mutating `inbox/`, `sources/`, or Protected Artifacts.
-- When removing an obsolete file in `wiki/`, use `wickie-sync rm-wiki "wiki/<obsolete-file>" --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}"`.
+- Respect the **Publish Boundary** freeze (`ADR-0006`): never alter `publish`, `spotlight`, `spotlightOrder`, `slug`, or `spotlightAsset` metadata, and never delete or rename published Wiki Pages during Lint.
+- When removing an obsolete unpublished file in `wiki/`, use `wickie-sync rm-wiki "wiki/<obsolete-file>" --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}"`.
 
 ## Step 2: Deep Semantic Review
 
@@ -49,3 +51,8 @@ Review `wiki/` and recent `sources/` for higher-order health issues:
    wickie-sync push --mode lint --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}"
    ```
    Resolve any new `wiki/` Lint regression or gate violation before retrying.
+5. Publish public Field Notes when `FRESNEL_PUBLISH_REPO` is set:
+   ```bash
+   wickie-sync export-public --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}" --if-changed --push --source-automation lint --format json
+   ```
+   Unchanged bundles no-op in `<1s`.

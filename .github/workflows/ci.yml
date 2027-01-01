@@ -10,10 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Set up Python 3.12 (matches GCE Ubuntu 24.04 LTS)
-        uses: actions/setup-python@v5
+      - name: Set up Python 3.12 (matches Remote Antigravity container)
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -22,14 +22,6 @@ jobs:
 
       - name: Install ShellCheck
         run: sudo apt-get update && sudo apt-get install -y shellcheck
-
-      - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_wrapper: false
-
-      - name: Initialize Terraform (no backend)
-        run: terraform -chdir=infra/terraform init -backend=false -input=false
 
       - name: Run full verification suite
         env:
