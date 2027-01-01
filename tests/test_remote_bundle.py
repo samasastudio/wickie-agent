@@ -73,9 +73,19 @@ class TestRemoteBundle(unittest.TestCase):
             "Lint",
             "Tag Registry",
             "Changelog",
+            "Field Note",
+            "Spotlight",
+            "Publish Boundary",
+            "wickie-sync curate",
+            "wickie-sync export-public",
+            "ADR-0006",
         ):
             self.assertIn(required, raw, f"Missing {required!r} in AGENTS.md")
         self.assertNotIn("hermes", raw.lower(), "Unexpected 'hermes' reference in AGENTS.md")
+        self.assertNotIn("/var/lib/fresnel", raw, "Unexpected legacy vault path in AGENTS.md")
+        self.assertNotIn(
+            "wickie-fresnel-vm", raw, "Unexpected legacy GCP VM reference in AGENTS.md"
+        )
 
     def test_fresnel_remote_skills_enforce_wickie_sync_and_no_hermes_leftovers(
         self,
@@ -112,6 +122,23 @@ class TestRemoteBundle(unittest.TestCase):
                     f"Hermes-only token {token!r} left over in {skill_name}",
                 )
 
+            if skill_name in ("fresnel-enrichment", "fresnel-compilation", "fresnel-lint"):
+                self.assertIn("wickie-sync export-public", body, skill_name)
+                self.assertIn("--if-changed", body, skill_name)
+                self.assertIn("FRESNEL_PUBLISH_REPO", body, skill_name)
+                self.assertIn("should_run", body, skill_name)
+                workflow = skill_name.removeprefix("fresnel-")
+                self.assertIn(f"--source-automation {workflow}", body, skill_name)
+                if skill_name in ("fresnel-compilation", "fresnel-lint"):
+                    self.assertIn("Publish Boundary", body, skill_name)
+                    self.assertIn("spotlightOrder", body, skill_name)
+            elif skill_name == "fresnel-query":
+                self.assertIn("wickie-sync curate", body)
+                self.assertIn("wickie-sync push --mode curate", body)
+                self.assertIn("wickie-sync export-public", body)
+                self.assertIn("--if-changed", body)
+                self.assertIn("--source-automation manual", body)
+
         editorial_ref = (
             SKILLS_DIR / "fresnel-compilation" / "references" / "editorial-craft.md"
         )
@@ -134,6 +161,73 @@ class TestRemoteBundle(unittest.TestCase):
                     (skill_dir / rel_ref).is_file(),
                     f"Missing referenced file {skill_dir / rel_ref} in {skill_name}",
                 )
+
+    def test_active_docs_glossary_and_adr_0006_clean_and_current(self) -> None:
+        active_docs = (
+            REPO_ROOT / "README.md",
+            REPO_ROOT / "AGENTS.md",
+            REPO_ROOT / "docs" / "vault-contract.md",
+            REPO_ROOT / "CODING_STANDARDS.md",
+            REPO_ROOT / "docs" / "upstream-contracts.md",
+            REPO_ROOT / "vault-starter" / "README.md",
+            REPO_ROOT / "vault-starter" / "private-zone-exclusion.md",
+            REPO_ROOT / "docs" / "remote-antigravity-setup.md",
+        )
+        adr_0006 = REPO_ROOT / "docs" / "adr" / "0006-fresnel-public-field-notes-publishing.md"
+        checked_paths = (REPO_ROOT / "GLOSSARY.md", adr_0006, *active_docs)
+        forbidden_active_tokens = (
+            "\u2014",
+            "\u2013",
+            "/var/lib/fresnel",
+            "wickie-fresnel-vm",
+            "migrate-from-gcp.sh",
+        )
+        forbidden_ops_only = (
+            "cutover-wizard.sh",
+            "connect-wizard.sh",
+            "bootstrap-vm.sh",
+            "wickie-trigger.sh",
+            "smoke-live.sh",
+            "docs/connect-and-operate.md",
+            "terraform",
+        )
+
+        for path in checked_paths:
+            with self.subTest(doc=str(path.relative_to(REPO_ROOT))):
+                self.assertTrue(path.is_file(), f"Missing {path}")
+                text = path.read_text(encoding="utf-8")
+                for token in forbidden_active_tokens:
+                    self.assertNotIn(token, text, f"Forbidden token {token!r} in {path}")
+                if path in active_docs:
+                    lowered = text.lower()
+                    for token in forbidden_ops_only:
+                        self.assertNotIn(token, lowered, f"Stale V1 token {token!r} in {path}")
+
+        adr_0001_text = (
+            REPO_ROOT / "docs" / "adr" / "0001-live-vault-outside-git-via-obsidian-sync.md"
+        ).read_text(encoding="utf-8")
+        adr_0003_text = (
+            REPO_ROOT / "docs" / "adr" / "0003-hermes-agent-sole-gcp-curator-on-gce.md"
+        ).read_text(encoding="utf-8")
+        adr_0004_text = (
+            REPO_ROOT / "docs" / "adr" / "0004-default-read-only-vault-allowlist.md"
+        ).read_text(encoding="utf-8")
+        adr_0006_text = adr_0006.read_text(encoding="utf-8")
+
+        self.assertIn("ADR-0005", adr_0001_text)
+        self.assertIn("status: superseded", adr_0003_text)
+        self.assertIn("ADR-0005", adr_0003_text)
+        self.assertIn("ADR-0005", adr_0004_text)
+
+        for required in (
+            "status: accepted",
+            "content/field-notes",
+            "fresnel-field-notes",
+            "https://notes.samjohnson.sh",
+            "Firestore",
+            "Vite",
+        ):
+            self.assertIn(required, adr_0006_text, f"Missing {required!r} in ADR-0006")
 
 
 if __name__ == "__main__":

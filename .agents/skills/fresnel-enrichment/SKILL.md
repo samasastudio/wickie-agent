@@ -18,7 +18,11 @@ Run this skill every 4 hours (or on demand) inside a Remote Antigravity session 
    ```bash
    wickie-sync check enrich --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}" --format json
    ```
-   If `should_run` is `false`, stop cleanly and report that no settled Inbox items or un-enriched Sources are waiting (noting any `unsettled_inbox_count`).
+   If `should_run` is `false`, still check whether `FRESNEL_PUBLISH_REPO` is set: if so, run:
+   ```bash
+   wickie-sync export-public --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}" --if-changed --push --source-automation enrichment --format json
+   ```
+   (a `<1s` no-op when unchanged, so manual Obsidian Property toggles publish within 4 hours). Then stop cleanly and report the idle summary (noting any `unsettled_inbox_count`).
 3. Read `wiki/_wickie-memory.md`, `tags.md` (the living Tag Registry), and scan `wiki/` filenames so you select approved tags and accurate `[[wikilinks]]`.
 4. Enforce the 5-minute settling window (`FRESNEL_SETTLE_SECONDS`, default `300` seconds): process only files listed in `settled_inbox_files` and `unenriched_source_files`.
 
@@ -51,3 +55,8 @@ Run this skill every 4 hours (or on demand) inside a Remote Antigravity session 
    wickie-sync push --mode enrich --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}"
    ```
    If the pre-push gate blocks any violation, fix the flagged issue and re-run `wickie-sync push --mode enrich`. Never bypass the gate.
+7. **Publish public Field Notes (when `FRESNEL_PUBLISH_REPO` is set)**:
+   ```bash
+   wickie-sync export-public --path "${FRESNEL_VAULT_PATH:-/tmp/fresnel-wiki}" --if-changed --push --source-automation enrichment --format json
+   ```
+   Unchanged bundles no-op in `<1s`.

@@ -10,3 +10,5 @@ Because Hermes Agent defaults to broad file and shell tools (`terminal`, `write_
 
 - Organic human artifacts stay protected automatically without needing to remember opt-in `protected: true` tags.
 - LLM lint passes are paired with a deterministic lint script in `wickie-agent` to catch broken `[[wikilinks]]`, unquoted wikilinks in YAML Properties, tags missing from `tags.md`, and `inbox/` files stuck unprocessed.
+
+Runtime enforcement note (ADR-0005, ADR-0006): Enforcement moved to the `wickie-sync push` pre-push diff gate (with `wickie-hook` as defense-in-depth) and added the Publish Boundary freeze plus `curate` mode.

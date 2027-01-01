@@ -122,6 +122,8 @@ PYTHONPATH={str(REPO_ROOT / "src")} exec {sys.executable} -m wickie_agent.sync "
         combined = res.stdout + res.stderr
         self.assertNotIn("ultra-secret-auth-token-999", combined)
         self.assertNotIn("ultra-secret-vault-pw-888", combined)
+        self.assertIn("Publish Boundary freeze", combined)
+        self.assertIn("export-public", combined)
         self.assertFalse(self.vault.exists())
 
     def test_hermetic_smoke_run_passes_and_does_not_leak_secrets(self) -> None:
@@ -143,6 +145,8 @@ PYTHONPATH={str(REPO_ROOT / "src")} exec {sys.executable} -m wickie_agent.sync "
         combined = res.stdout + res.stderr
         self.assertNotIn("ultra-secret-auth-token-999", combined)
         self.assertNotIn("ultra-secret-vault-pw-888", combined)
+        self.assertIn("Publish Boundary freeze", combined)
+        self.assertIn("export-public", combined)
         self.assertIn("ALL REMOTE SMOKE CHECKS PASSED", combined)
         self.assertFalse((self.vault / ".git").exists())
         self.assertFalse((self.vault / "private").exists())
